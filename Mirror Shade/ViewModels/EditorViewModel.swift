@@ -1,0 +1,250 @@
+import Observation
+import PhotosUI
+import SwiftUI
+
+@MainActor
+@Observable
+final class EditorViewModel {
+    var projectName = ""
+    var currentProjectID: UUID? {
+        didSet { if oldValue != currentProjectID { endMovement() } }
+    }
+    var didLoadInitialProject = false
+    @ObservationIgnored var restoringProject = false
+    @ObservationIgnored var autosaveTask: Task<Void, Never>?
+    var lastSavedAt: Date?
+
+    var canvasWidth = 1024 {
+        didSet {
+            cancelFill()
+            scheduleAutosave()
+        }
+    }
+    var canvasHeight = 1024 {
+        didSet {
+            cancelFill()
+            scheduleAutosave()
+        }
+    }
+    var widthText = "1024"
+    var heightText = "1024"
+    var whiteBackground = false
+
+    var frames = [AnimationFrame(name: "Frame 1")] {
+        didSet { scheduleAutosave() }
+    }
+    var currentFrameIndex = 0 {
+        didSet { endMovement() }
+    }
+    var strokes: [Stroke] = [] {
+        didSet { scheduleAutosave() }
+    }
+    var undoStack: [[Int: [Stroke]]] = []
+    var redoStack: [[Int: [Stroke]]] = []
+    var currentPoints: [CGPoint] = []
+    var currentWidthFactors: [Double] = []
+    var isDrawing = false
+    var hoverPoint: CGPoint?  // normalisiert, Pencil-Hover
+    var lastPressure: Double = 0
+    var lastBrushBeforeEraser: BrushKind = .ink
+
+    var lastTouchTimestamp: TimeInterval = 0
+    var lastRawPoint: CGPoint?
+    var lastWidthFactor: Double = 1
+    var fps: Double = 8 {
+        didSet { scheduleAutosave() }
+    }
+    var isPlaying = false {
+        didSet {
+            endMovement()
+            cancelFill()
+        }
+    }
+    var playbackIndex = 0
+    var onionFrame = true
+    var showTimeline = true
+    var tags: [AnimationTag] = AnimationTag.defaults {
+        didSet { scheduleAutosave() }
+    }
+    var selectedTagID: UUID?  // nil = alle Frames
+    var playbackDirection = 1
+
+    var referenceImageData: Data? {
+        didSet {
+            cancelFill()
+            scheduleAutosave()
+        }
+    }
+    var referenceImage: UIImage?
+    var referenceVisible = true
+    var referenceOpacity: Double = 0.45
+    var referenceOverDrawing = false
+    var includeReferenceInExport = false
+    var photoItem: PhotosPickerItem?
+    var referenceTransform = ReferenceTransform() {
+        didSet { scheduleAutosave() }
+    }
+    var referenceEditMode = false {
+        didSet { endMovement() }
+    }
+    var referenceDragBase: (transform: ReferenceTransform, start: CGPoint)?
+    var gestureBaseReferenceScale: Double?
+    var gestureBaseReferenceRotation: Double?
+
+    var side: CanvasSide = .front {
+        didSet {
+            endMovement()
+            cancelFill()
+        }
+    }
+    var layer: LayerKind = .sketch {
+        didSet { cancelFill() }
+    }
+    var brush: BrushKind = .ink {
+        didSet { cancelFill() }
+    }
+    var handMode = false {
+        didSet {
+            endMovement()
+            cancelFill()
+        }
+    }
+    var selectedColor: Color = .black {
+        didSet { cancelFill() }
+    }
+    var brushSize: Double = 18  // px, bezogen auf Canvas-Breite
+    var opacity: Double = 1
+    var hardness: Double = 0.8
+    var mirrorMode = false {
+        didSet { cancelFill() }
+    }
+    var onionSkin = true
+    var visibleLayers: Set<LayerKind> = Set(LayerKind.allCases) {
+        didSet { cancelFill() }
+    }
+
+    var zoom: CGFloat = 1
+    var panOffset: CGSize = .zero
+    var gestureBaseZoom: CGFloat?
+    var handBasePan: CGSize?
+
+    var showBrushPanel = false
+    var showSettings = false
+    var showLayers = false
+    var showProjects = false
+    var showReference = false
+    var showTagManager = false {
+        didSet { cancelFill() }
+    }
+    struct ShareRequest: Identifiable {
+        let id = UUID()
+        let urls: [URL]
+    }
+
+    var shareRequest: ShareRequest?
+    var exportErrorMessage = ""
+    var showExportError = false
+
+    var fill: FillSettings =
+        (try? JSONDecoder().decode(
+            FillSettings.self,
+            from: UserDefaults.standard.data(forKey: "fill.settings") ?? Data()
+        )) ?? FillSettings()
+    {
+        didSet {
+            cancelFill()
+            UserDefaults.standard.set(
+                try? JSONEncoder().encode(fill),
+                forKey: "fill.settings"
+            )
+        }
+    }
+    var showFill = false {
+        didSet { if showFill { prepareFillPanel() } }
+    }
+    @ObservationIgnored var fillTask: Task<Void, Never>?
+    @ObservationIgnored var previewRunning = false
+    var fillBusy = false
+    var fillError: LocalizedStringKey?
+    var draft: [CGPoint] = []
+    var draggedVertex: Int?
+    var originalVertices: [CGPoint] = []
+    var fillPreview: [Int: [Stroke]] = [:]
+    var previewIndex: Int?
+    var selectedFrames: Set<UUID> = []
+    var fillTag: UUID?
+    var locked: Set<LayerKind> = [] {
+        didSet {
+            cancelFill()
+            scheduleAutosave()
+        }
+    }
+    var moveCharacter = false {
+        didSet { endMovement() }
+    }
+    var dragOrigin: CGPoint?
+    var characterDelta = CGSize.zero
+    var groundTask: Task<Void, Never>?
+    var appLanguage =
+        UserDefaults.standard.object(forKey: "appLanguage") as? String
+        ?? (Bundle.main.preferredLocalizations.first == "de" ? "de" : "en")
+    {
+        didSet { UserDefaults.standard.set(appLanguage, forKey: "appLanguage") }
+    }
+    var pressureEnabled =
+        UserDefaults.standard.object(forKey: "pencilPressureEnabled") as? Bool
+        ?? true
+    {
+        didSet {
+            UserDefaults.standard.set(
+                pressureEnabled,
+                forKey: "pencilPressureEnabled"
+            )
+        }
+    }
+    var tiltEnabled =
+        UserDefaults.standard.object(forKey: "pencilTiltEnabled") as? Bool
+        ?? true
+    {
+        didSet {
+            UserDefaults.standard.set(tiltEnabled, forKey: "pencilTiltEnabled")
+        }
+    }
+    var pressureSensitivity =
+        UserDefaults.standard.object(forKey: "pencilPressureSensitivity")
+        as? Double
+        ?? 1
+    {
+        didSet {
+            UserDefaults.standard.set(
+                pressureSensitivity,
+                forKey: "pencilPressureSensitivity"
+            )
+        }
+    }
+    var fingerPressureSimulation =
+        UserDefaults.standard.object(forKey: "fingerPressureSimulation")
+        as? Bool
+        ?? true
+    {
+        didSet {
+            UserDefaults.standard.set(
+                fingerPressureSimulation,
+                forKey: "fingerPressureSimulation"
+            )
+        }
+    }
+    var stabilization =
+        UserDefaults.standard.object(forKey: "strokeStabilization") as? Double
+        ?? 0.35
+    {
+        didSet {
+            UserDefaults.standard.set(
+                stabilization,
+                forKey: "strokeStabilization"
+            )
+        }
+    }
+
+    @ObservationIgnored var projectStore: ProjectStore?
+}

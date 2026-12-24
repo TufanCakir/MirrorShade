@@ -4,6 +4,22 @@ Das Xcode-Projekt enthält ein App-Target für iPhone und iPad ab iOS 18.
 Zum Öffnen `Mirror Shade.xcodeproj` verwenden. Das Swift-Paket im Hauptverzeichnis
 stellt ausschließlich Tests für die plattformunabhängige Maskenberechnung bereit.
 
+## Projekte speichern und umbenennen
+
+Öffne die Projektübersicht über das **Ordnersymbol**. Unter **Aktuelles Projekt**
+kannst du den Namen festlegen und mit **Jetzt speichern** sichern. Das Häkchen
+in der Liste markiert das geöffnete Projekt.
+
+- **Öffnen** – Tippe auf den Namen einer gespeicherten Zeichnung.
+- **Umbenennen** – Tippe auf den Stift neben dem Eintrag. Bearbeite den
+  vorausgefüllten Namen und bestätige mit **Fertig**. **Abbrechen** verwirft
+  die Eingabe. Leere Namen sind im Dialog gesperrt.
+- **Löschen** – Streiche auf einem gespeicherten Eintrag nach links.
+
+Beim Umbenennen bleiben Zeichnung, Ebenen und Frames erhalten. Das Projekt
+muss dafür nicht geöffnet werden. Der neue Name wird auch für künftige
+Exporte verwendet. Bereits exportierte Dateien behalten ihren Namen.
+
 ## Füllen
 
 **Füllen** aktiviert den letzten Modus auf der aktuell gewählten Ebene.
@@ -65,26 +81,31 @@ können daher im Vorschaubild abweichen.
 
 ## Implementierung und Apple-Dokumentation
 
-- `Editor/FillPanel.swift` enthält die SwiftUI-Auswahl und das UI-Theme.
+- `Views/FillPanel.swift` enthält die SwiftUI-Auswahl. Das Theme liegt in `Views/MirrorShadeTheme.swift`.
   [GridItem](https://developer.apple.com/documentation/swiftui/griditem),
   [ColorPicker](https://developer.apple.com/documentation/swiftui/colorpicker),
   [SensoryFeedback](https://developer.apple.com/documentation/swiftui/sensoryfeedback/selection)
   und [ViewThatFits](https://developer.apple.com/documentation/swiftui/viewthatfits)
   unterstützen Raster, Farbwahl, Rückmeldung und flexible Beschriftungen.
-- `Editor/FillSettings.swift` beschreibt Modi und persistente Optionen.
-  `Editor/ContentView.swift` koordiniert Pencil-Eingabe, Vorschauen, Verlauf und SwiftData.
+- `Models/FillSettings.swift` beschreibt Modi und persistente Optionen.
+  `Views/ContentView.swift` setzt den Editor aus eigenständigen SwiftUI-Views zusammen.
+  `ViewModels/EditorViewModel.swift` hält den beobachtbaren Zustand. Die Erweiterungen
+  im selben Ordner koordinieren unter anderem Eingabe, Füllungen, Verlauf und Animation.
+  `Services/ProjectStore.swift` übernimmt den SwiftData-Zugriff.
+  [Modellverwaltung](https://developer.apple.com/documentation/swiftui/managing-model-data-in-your-app)
+  und [Bindable](https://developer.apple.com/documentation/swiftui/bindable) beschreiben den Datenfluss.
   [Task](https://developer.apple.com/documentation/swift/task) erlaubt
   den Abbruch veralteter Arbeit. [NSCache](https://developer.apple.com/documentation/foundation/nscache/totalcostlimit)
   begrenzt die Kosten zwischengespeicherter Bilder nach Möglichkeit.
-- `Editor/FillMask.swift` implementiert iterative Scanlines, eine
+- `Rendering/FillMask.swift` implementiert iterative Scanlines, eine
   Distanztransformation in zwei Durchläufen und Bayer-Schwellen.
-  `Editor/FillEngine.swift` nutzt [CGPathFillRule](https://developer.apple.com/documentation/coregraphics/cgpathfillrule),
+  `Rendering/FillEngine.swift` nutzt [CGPathFillRule](https://developer.apple.com/documentation/coregraphics/cgpathfillrule),
   [CGContext](https://developer.apple.com/documentation/coregraphics/cgcontext/makeimage()),
   [sRGB](https://developer.apple.com/documentation/coregraphics/cgcolorspace/srgb)
   und [UIGraphicsPushContext](https://developer.apple.com/documentation/uikit/uigraphicspushcontext(_:)).
   Der Export-Renderer zeichnet direkt in den Abtastpuffer. Die Frames werden
   nacheinander berechnet. So müssen ihre unkomprimierten Puffer nicht gleichzeitig vorliegen.
-- `Editor/Models.swift` und `Editor/Exporter.swift` erweitern Dokument und Ausgabe
+- `Models/Drawing.swift` und `Services/ImageExporter.swift` erweitern Dokument und Ausgabe
   mit [PNG-Daten](https://developer.apple.com/documentation/uikit/uiimage/pngdata())
   und [Bildinterpolation](https://developer.apple.com/documentation/swiftui/image/interpolation(_:)).
   Bestehende Projektfelder und das SwiftData-Schema bleiben erhalten.

@@ -1,10 +1,3 @@
-//
-//  FillSettings.swift
-//  Mirror Shade
-//
-//  Created by Tufan Cakir on 24.12.26.
-//
-
 import Foundation
 
 nonisolated enum FillMode: String, Codable, CaseIterable {
@@ -20,23 +13,6 @@ nonisolated enum FillMode: String, Codable, CaseIterable {
     case cel = "Cel shading"
     case rim = "Rim light"
     case replace = "Replace colors"
-
-    var symbol: String {
-        switch self {
-        case .lasso: "lasso"
-        case .bucket: "paintbrush.fill"
-        case .polygon: "pentagon"
-        case .gradient: "circle.lefthalf.filled"
-        case .pattern: "square.grid.3x3"
-        case .dither: "checkerboard.rectangle"
-        case .contour: "circle.circle"
-        case .erase: "eraser.fill"
-        case .mirror: "rectangle.split.2x1"
-        case .cel: "moon.fill"
-        case .rim: "sun.max.fill"
-        case .replace: "film"
-        }
-    }
 
     var path: Bool { [.lasso, .polygon, .erase, .mirror].contains(self) }
     var lighting: Bool { self == .cel || self == .rim }
@@ -64,14 +40,22 @@ nonisolated struct FillSettings: Codable, Equatable {
     var edgeExpansion: Double {
         get { mode == .bucket ? bucketExpansion ?? 0 : expand }
         set {
-            if mode == .bucket { bucketExpansion = newValue } else { expand = newValue }
+            if mode == .bucket {
+                bucketExpansion = newValue
+            } else {
+                expand = newValue
+            }
         }
     }
 
     var edgeFeather: Double {
         get { mode == .bucket ? bucketFeather ?? 0 : feather }
         set {
-            if mode == .bucket { bucketFeather = newValue } else { feather = newValue }
+            if mode == .bucket {
+                bucketFeather = newValue
+            } else {
+                feather = newValue
+            }
         }
     }
 

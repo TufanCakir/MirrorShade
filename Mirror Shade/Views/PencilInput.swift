@@ -1,22 +1,5 @@
-//
-//  PencilInput.swift
-//  Mirror Shade
-//
-//  Created by Tufan Cakir on 11.11.26.
-//
-
 import SwiftUI
 import UIKit
-
-// MARK: - Apple-Pencil-Eingabe
-// SwiftUIs DragGesture kennt weder Druckstärke noch Neigung, deshalb fängt
-// diese UIKit-View die Touches direkt ab:
-// - Druckstärke (force / maximumPossibleForce, 0...1)
-// - Neigung (altitudeAngle: 0 = flach, 90° = senkrecht)
-// - Pencil-Hover (Vorschau-Kreis, iPad mit Pencil 2 / Pro)
-// - Doppel-Tipp auf den Pencil (Werkzeugwechsel, z. B. Radierer)
-// - Zwei Finger melden sich als Multi-Touch, damit der Strich abgebrochen
-//   und stattdessen gezoomt/verschoben werden kann.
 
 enum TouchPhase {
     case began, moved, ended, cancelled
@@ -84,7 +67,6 @@ final class DrawingTouchView: UIView, UIPencilInteractionDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
-    // Doppel-Tipp auf den Apple Pencil
     func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
         onPencilDoubleTap?()
     }
@@ -106,7 +88,6 @@ final class DrawingTouchView: UIView, UIPencilInteractionDelegate {
         } else {
             pressure = 0.65
         }
-        // altitudeAngle: 0 = flach auf dem Display, .pi/2 = senkrecht
         let altitude = isPencil ? Double(touch.altitudeAngle) / (.pi / 2) : 1
         return PencilTouch(
             phase: phase,
@@ -122,7 +103,6 @@ final class DrawingTouchView: UIView, UIPencilInteractionDelegate {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         let allCount = event?.allTouches?.count ?? touches.count
         if allCount > 1 {
-            // Zweiter Finger: Strich abbrechen, Zoom/Pan übernimmt
             if activeTouch != nil {
                 onTouch?(makeTouch(activeTouch!, phase: .cancelled))
                 activeTouch = nil
@@ -138,7 +118,6 @@ final class DrawingTouchView: UIView, UIPencilInteractionDelegate {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let activeTouch, touches.contains(activeTouch) else { return }
-        // Koaleszierte Touches = mehr Zwischenpunkte, glattere Linien
         if let coalesced = event?.coalescedTouches(for: activeTouch),
             coalesced.count > 1
         {

@@ -1,10 +1,3 @@
-//
-//  Mirror_ShadeApp.swift
-//  Mirror Shade
-//
-//  Created by Tufan Cakir on 11.11.26.
-//
-
 import SwiftData
 import SwiftUI
 

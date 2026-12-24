@@ -1,10 +1,3 @@
-//
-//  FillMask.swift
-//  Mirror Shade
-//
-//  Created by Tufan Cakir on 24.12.26.
-//
-
 import Foundation
 
 nonisolated struct FillMask {
@@ -165,7 +158,12 @@ nonisolated struct FillMask {
 
     // Fill only the inner antialiased fringe of matching ink. Never use newly
     // covered pixels as seeds, or a thin line could leak into the exterior.
-    mutating func coverInkEdge(_ rgba: [UInt8], red: Double, green: Double, blue: Double) throws {
+    mutating func coverInkEdge(
+        _ rgba: [UInt8],
+        red: Double,
+        green: Double,
+        blue: Double
+    ) throws {
         guard rgba.count == pixels.count * 4 else { throw MaskError.allocation }
         for y in 0..<height {
             try Task.checkCancellation()
@@ -174,15 +172,18 @@ nonisolated struct FillMask {
                 let j = 4 * i
                 let alpha = Int(rgba[j + 3])
                 guard pixels[i] == 0, alpha > 0, alpha < 255 else { continue }
-                let touchesSelection = (x > 0 && pixels[i - 1] == 255)
+                let touchesSelection =
+                    (x > 0 && pixels[i - 1] == 255)
                     || (x + 1 < width && pixels[i + 1] == 255)
                     || (y > 0 && pixels[i - width] == 255)
                     || (y + 1 < height && pixels[i + width] == 255)
                 guard touchesSelection,
-                      abs(Double(rgba[j]) - red * Double(alpha)) <= 1,
-                      abs(Double(rgba[j + 1]) - green * Double(alpha)) <= 1,
-                      abs(Double(rgba[j + 2]) - blue * Double(alpha)) <= 1 else { continue }
-                let touchesInk = (x > 0 && rgba[j - 1] == 255)
+                    abs(Double(rgba[j]) - red * Double(alpha)) <= 1,
+                    abs(Double(rgba[j + 1]) - green * Double(alpha)) <= 1,
+                    abs(Double(rgba[j + 2]) - blue * Double(alpha)) <= 1
+                else { continue }
+                let touchesInk =
+                    (x > 0 && rgba[j - 1] == 255)
                     || (x + 1 < width && rgba[j + 7] == 255)
                     || (y > 0 && rgba[j - width * 4 + 3] == 255)
                     || (y + 1 < height && rgba[j + width * 4 + 3] == 255)

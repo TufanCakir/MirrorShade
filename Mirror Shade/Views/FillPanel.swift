@@ -1,26 +1,10 @@
-//
-//  FillPanel.swift
-//  Mirror Shade
-//
-//  Created by Tufan Cakir on 24.12.26.
-//
-
 import SwiftUI
-
-enum MirrorShadeTheme {
-    static let background = Color(hex: "#0D0D14")
-    static let panel = Color(hex: "#1A1A24")
-    static let button = Color(hex: "#2A2A38")
-    static let accent = Color(hex: "#8B5CF6")
-    static let highlight = Color(hex: "#B69AFF")
-    static let text = Color(hex: "#F5F5FA")
-    static let muted = Color(hex: "#A6A6B8")
-    static let divider = Color(hex: "#343445")
-}
 
 struct FillPanel: View {
     @Binding var settings: FillSettings
-    @Binding var selection: Set<UUID>
+    let selection: Set<UUID>
+    let toggleFrame: (UUID) -> Void
+    let reset: () -> Void
     @Binding var category: UUID?
     let frames: [AnimationFrame]
     let tags: [AnimationTag]
@@ -34,7 +18,7 @@ struct FillPanel: View {
             HStack {
                 Text("Fill tools").font(.headline)
                 Spacer()
-                Button("Reset") { settings = FillSettings(mode: mode) }
+                Button("Reset", action: reset)
                 Button("Fertig") { dismiss() }.bold()
             }
             .padding(.vertical, 8)
@@ -121,16 +105,27 @@ struct FillPanel: View {
                         Toggle("Flip vertically", isOn: $settings.vertical)
                     }
                     if !mode.lighting && mode != .replace {
-                        slider("Expand / shrink", $settings.edgeExpansion, -32...32)
+                        slider(
+                            "Expand / shrink",
+                            $settings.edgeExpansion,
+                            -32...32
+                        )
                         if mode != .dither {
                             Toggle("Pixel art", isOn: $settings.pixel)
                         }
                         if !settings.crisp {
                             Toggle("Antialias", isOn: $settings.smooth)
                             if mode == .bucket {
-                                Toggle("Soft bucket edges", isOn: $settings.softBucket)
+                                Toggle(
+                                    "Soft bucket edges",
+                                    isOn: $settings.softBucket
+                                )
                                 if settings.softBucket {
-                                    slider("Feather", $settings.edgeFeather, 1...32)
+                                    slider(
+                                        "Feather",
+                                        $settings.edgeFeather,
+                                        1...32
+                                    )
                                 }
                             } else {
                                 slider("Feather", $settings.edgeFeather, 0...32)
@@ -169,9 +164,7 @@ struct FillPanel: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 76))]) {
                 ForEach(frames) { frame in
                     Button {
-                        if !selection.insert(frame.id).inserted {
-                            selection.remove(frame.id)
-                        }
+                        toggleFrame(frame.id)
                     } label: {
                         Label(
                             frame.name,

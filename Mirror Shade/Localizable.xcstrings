@@ -2608,6 +2608,18 @@
         }
       }
     },
+    "Rename project" : {
+      "extractionState" : "manual",
+      "generatesSymbol" : false,
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Projekt umbenennen"
+          }
+        }
+      }
+    },
     "Replace colors" : {
       "extractionState" : "manual",
       "generatesSymbol" : false,
