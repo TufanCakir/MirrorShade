@@ -11,7 +11,7 @@ import UIKit
 
 // MARK: - Mirror Shade: Modelle
 
-enum CanvasSide: String, CaseIterable, Identifiable, Codable {
+nonisolated enum CanvasSide: String, CaseIterable, Identifiable, Codable {
     case front = "Vorderseite"
     case back = "Rückseite"
     var id: String { rawValue }
@@ -19,7 +19,7 @@ enum CanvasSide: String, CaseIterable, Identifiable, Codable {
     var fileSuffix: String { self == .front ? "front" : "back" }
 }
 
-enum LayerKind: String, CaseIterable, Identifiable, Codable {
+nonisolated enum LayerKind: String, CaseIterable, Identifiable, Codable {
     case sketch = "Skizze"
     case base = "Basis"
     case shade = "Schatten"
@@ -42,7 +42,7 @@ enum LayerKind: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-enum BrushKind: String, CaseIterable, Identifiable, Codable {
+nonisolated enum BrushKind: String, CaseIterable, Identifiable, Codable {
     case ink = "Ink"
     case marker = "Marker"
     case pencil = "Bleistift"
@@ -67,7 +67,7 @@ enum BrushKind: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-struct RGBA: Codable, Equatable {
+nonisolated struct RGBA: Codable, Equatable {
     var r: Double, g: Double, b: Double, a: Double
 
     init(r: Double, g: Double, b: Double, a: Double = 1) {
@@ -106,7 +106,7 @@ struct RGBA: Codable, Equatable {
 
 /// Ein Strich. Punkte sind normalisiert (0...1), damit die Canvas-Größe
 /// jederzeit geändert werden kann, ohne die Zeichnung zu verzerren.
-struct Stroke: Identifiable, Codable, Equatable {
+nonisolated struct Stroke: Identifiable, Codable, Equatable {
     var id = UUID()
     var side: CanvasSide
     var layer: LayerKind
@@ -120,10 +120,25 @@ struct Stroke: Identifiable, Codable, Equatable {
     /// Apple-Pencil-Druck/Neigung als Breitenfaktor pro Punkt (1 = normal).
     /// Optional, damit alte Projekte weiter laden.
     var widthFactors: [Double]?
+    var fillPNG: Data?
+    var rasterOffset: CGSize?
+
+    mutating func translate(by delta: CGSize) {
+        if fillPNG != nil {
+            let previous = rasterOffset ?? .zero
+            rasterOffset = CGSize(width: previous.width + delta.width, height: previous.height + delta.height)
+        } else {
+            points = points.map { CGPoint(x: $0.x + delta.width, y: $0.y + delta.height) }
+        }
+    }
+    var flipped: Bool?
+    var evenOdd: Bool?
+    var polygon: Bool?
+    var pixelArt: Bool?
 }
 
 /// Position/Größe/Drehung des Referenzbilds relativ zur Canvas
-struct ReferenceTransform: Codable, Equatable {
+nonisolated struct ReferenceTransform: Codable, Equatable {
     var offsetX: Double = 0  // Anteil der Canvas-Breite
     var offsetY: Double = 0  // Anteil der Canvas-Höhe
     var scale: Double = 1
@@ -131,7 +146,7 @@ struct ReferenceTransform: Codable, Equatable {
 }
 
 /// Ein Animations-Frame (enthält Vorder- und Rückseite)
-struct AnimationFrame: Identifiable, Codable, Equatable {
+nonisolated struct AnimationFrame: Identifiable, Codable, Equatable {
     var id = UUID()
     var name: String
     var strokes: [Stroke] = []
@@ -142,7 +157,7 @@ struct AnimationFrame: Identifiable, Codable, Equatable {
 /// Animation-Tag: gruppiert Frames zu einer Spiel-Animation (wie in Aseprite).
 /// Frames tragen die Tag-ID, deshalb bleiben Tags beim Einfügen/Löschen von
 /// Frames automatisch korrekt – kein Verschieben von Frame-Bereichen nötig.
-struct AnimationTag: Identifiable, Codable, Equatable {
+nonisolated struct AnimationTag: Identifiable, Codable, Equatable {
     var id = UUID()
     var name: String
     var colorHex: String
@@ -166,7 +181,7 @@ struct AnimationTag: Identifiable, Codable, Equatable {
     }
 }
 
-extension Color {
+nonisolated extension Color {
     init(hex: String) {
         var value: UInt64 = 0
         let cleaned = hex.trimmingCharacters(
@@ -192,7 +207,13 @@ extension Color {
 }
 
 /// Komplettes Projekt als Codable-Dokument (wird in SwiftData gespeichert)
-struct ProjectDocument: Codable {
+nonisolated struct ProjectDocument: Codable {
+    @concurrent
+    func encodedForAutosave() async throws -> Data {
+        try Task.checkCancellation()
+        return try JSONEncoder().encode(self)
+    }
+
     var name: String
     var canvasWidth: Int
     var canvasHeight: Int
@@ -207,6 +228,7 @@ struct ProjectDocument: Codable {
     var tags: [AnimationTag]?
     var selectedTagID: UUID?
     var referenceTransform: ReferenceTransform?
+    var lockedLayers: Set<LayerKind>?
 }
 
 // MARK: - SwiftData

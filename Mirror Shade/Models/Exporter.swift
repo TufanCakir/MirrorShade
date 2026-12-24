@@ -40,7 +40,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
 
 // MARK: - Zeichnung als Bild rendern (native Canvas-Größe)
 
-enum DrawingRenderer {
+nonisolated enum DrawingRenderer {
     static func image(
         strokes: [Stroke],
         side: CanvasSide,
@@ -117,7 +117,7 @@ enum DrawingRenderer {
         cg.restoreGState()
     }
 
-    private static func draw(_ stroke: Stroke, in cg: CGContext, size: CGSize) {
+    static func draw(_ stroke: Stroke, in cg: CGContext, size: CGSize) {
         cg.saveGState()
         defer { cg.restoreGState() }
 
@@ -127,6 +127,25 @@ enum DrawingRenderer {
         default: cg.setBlendMode(stroke.layer.cgBlendMode)
         }
 
+        if let data = stroke.fillPNG, let image = UIImage(data: data) {
+            if let shift = stroke.rasterOffset {
+                cg.translateBy(x: shift.width * size.width, y: shift.height * size.height)
+            }
+            if stroke.flipped == true {
+                cg.translateBy(x: size.width, y: 0)
+                cg.scaleBy(x: -1, y: 1)
+            }
+            cg.interpolationQuality = stroke.pixelArt == true ? .none : .high
+            image.draw(
+                in: CGRect(origin: .zero, size: size),
+                blendMode: stroke.brush == .celShade
+                    ? .multiply
+                    : stroke.brush == .rimLight
+                        ? .screen : stroke.layer.cgBlendMode,
+                alpha: stroke.opacity
+            )
+            return
+        }
         let pts = stroke.points.map {
             CGPoint(x: $0.x * size.width, y: $0.y * size.height)
         }
@@ -138,8 +157,8 @@ enum DrawingRenderer {
         let color = stroke.color.uiColor.withAlphaComponent(alpha)
 
         if stroke.filled {
-            let path = smoothedPath(pts)
-            path.close()
+            let path = fillPath(pts, polygon: stroke.polygon == true)
+            path.usesEvenOddFillRule = stroke.evenOdd == true
             color.setFill()
             path.fill()
             return
@@ -212,6 +231,16 @@ enum DrawingRenderer {
     }
 
     /// Geschwungene Linie: quadratische Bézier-Kurven durch die Mittelpunkte
+    static func fillPath(_ points: [CGPoint], polygon: Bool) -> UIBezierPath {
+        let path = polygon ? UIBezierPath() : smoothedPath(points)
+        if polygon, let first = points.first {
+            path.move(to: first)
+            for point in points.dropFirst() { path.addLine(to: point) }
+        }
+        path.close()
+        return path
+    }
+
     static func smoothedPath(_ pts: [CGPoint]) -> UIBezierPath {
         let path = UIBezierPath()
         guard let first = pts.first else { return path }

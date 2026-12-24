@@ -32,7 +32,7 @@ struct ContentView: View {
     private var projects: [DrawingProject]
 
     // Projekt / SwiftData
-    @State private var projectName = "Mein Charakter"
+    @State private var projectName = ""
     @State private var currentProjectID: UUID?
     @State private var didLoadInitialProject = false
     @State private var autosaveTask: Task<Void, Never>?
@@ -51,8 +51,8 @@ struct ContentView: View {
     ]
     @State private var currentFrameIndex = 0
     @State private var strokes: [Stroke] = []  // Arbeitskopie des aktuellen Frames
-    @State private var undoStack: [[Stroke]] = []
-    @State private var redoStack: [[Stroke]] = []
+    @State private var undoStack: [[Int: [Stroke]]] = []
+    @State private var redoStack: [[Int: [Stroke]]] = []
     @State private var currentPoints: [CGPoint] = []
     @State private var currentWidthFactors: [Double] = []
     @State private var isDrawing = false
@@ -126,8 +126,12 @@ struct ContentView: View {
     @State private var showProjects = false
     @State private var showReference = false
     @State private var showTagManager = false
-    @State private var shareItems: [Any] = []
-    @State private var showShare = false
+    private struct ShareRequest: Identifiable {
+        let id = UUID()
+        let urls: [URL]
+    }
+
+    @State private var shareRequest: ShareRequest?
     @State private var exportErrorMessage = ""
     @State private var showExportError = false
 
@@ -173,7 +177,408 @@ struct ContentView: View {
         syncedFrames.filter { $0.tagID == tag.id }.count
     }
 
+    // MARK: Fill interaction
+
+    @State private var fill =
+        (try? JSONDecoder().decode(
+            FillSettings.self,
+            from: UserDefaults.standard.data(forKey: "fill.settings") ?? Data()
+        )) ?? FillSettings()
+    @State private var showFill = false
+    @State private var fillTask: Task<Void, Never>?
+    @State private var previewRunning = false
+    @State private var fillBusy = false
+    @State private var fillError: LocalizedStringKey?
+    @State private var draft: [CGPoint] = []
+    @State private var draggedVertex: Int?
+    @State private var originalVertices: [CGPoint] = []
+    @State private var fillPreview: [Int: [Stroke]] = [:]
+    @State private var previewIndex: Int?
+    @State private var selectedFrames: Set<UUID> = []
+    @State private var fillTag: UUID?
+    @State private var locked: Set<LayerKind> = []
+    private static let rasterCache: NSCache<NSUUID, UIImage> = {
+        let cache = NSCache<NSUUID, UIImage>()
+        cache.totalCostLimit = 96 * 1024 * 1024
+        return cache
+    }()
+
+    private func cancelFill() {
+        fillTask?.cancel()
+        fillTask = nil
+        previewRunning = false
+        fillBusy = false
+        fillPreview = [:]
+        previewIndex = nil
+        draft = []
+        originalVertices = []
+        draggedVertex = nil
+    }
+
+    private func commitFill(_ changes: [Int: [Stroke]]) {
+        guard !changes.isEmpty, !locked.contains(layer),
+            visibleLayers.contains(layer)
+        else { return }
+        pushHistory(indices: Array(changes.keys))
+        for (index, value) in changes { frames[index].strokes = value }
+        strokes = frames[currentFrameIndex].strokes
+        cancelFill()
+    }
+
+    private func computeFill(preview: Bool) {
+        // Coalesce Pencil samples while a preview renders. Final output always uses native resolution.
+        let interactive = preview && fill.mode != .replace
+        if interactive && previewRunning { return }
+        fillTask?.cancel()
+        previewRunning = interactive
+        let current = currentFrameIndex
+        let input = syncedFrames
+        let indices: [Int]
+        switch fill.mode == .replace ? fill.scope : .current {
+        case .current: indices = [current]
+        case .all: indices = Array(input.indices)
+        case .selected:
+            indices = input.indices.filter {
+                selectedFrames.contains(input[$0].id)
+            }
+        case .category:
+            indices = input.indices.filter {
+                fillTag != nil && input[$0].tagID == fillTag
+            }
+        }
+        guard !indices.isEmpty else {
+            fillError = "Choose frames or a category first."
+            return
+        }
+        guard
+            fill.mode != .pattern || fill.pattern != 5
+                || referenceImageData != nil
+        else {
+            previewRunning = false
+            fillError = "Add a reference image first."
+            return
+        }
+        let originalSettings = fill
+        let canvas = CGSize(width: canvasWidth, height: canvasHeight)
+        let factor =
+            interactive && !fill.crisp && !fill.vector
+            ? min(1, 640 / max(canvas.width, canvas.height)) : 1
+        var options = fill
+        options.gap = (fill.gap * factor).rounded()
+        options.edgeExpansion = (fill.edgeExpansion * factor).rounded()
+        options.edgeFeather *= factor
+        options.width = max(1, fill.width * factor)
+        options.scale = max(1, (fill.scale * factor).rounded())
+        options.spacing *= factor
+        let engine = FillEngine(
+            width: max(1, Int(canvas.width * factor)),
+            height: max(1, Int(canvas.height * factor)),
+            side: side,
+            layer: layer,
+            visible: visibleLayers,
+            settings: options,
+            color: RGBA(selectedColor),
+            points: draft,
+            mirror: mirrorMode,
+            texture: referenceImageData
+        )
+        let project = currentProjectID
+        fillBusy = !preview || fill.mode == .replace
+        fillTask = Task {
+            defer {
+                if !Task.isCancelled {
+                    fillBusy = false
+                    previewRunning = false
+                    if interactive && !draft.isEmpty && engine.points != draft {
+                        computeFill(preview: true)
+                    }
+                }
+            }
+            do {
+                if preview && engine.settings.mode != .replace
+                    && !engine.settings.vector
+                {
+                    try await Task.sleep(for: .milliseconds(16))
+                }
+                let changes = try await engine.run(
+                    frames: input,
+                    current: current,
+                    indices: indices
+                )
+                try Task.checkCancellation()
+                guard project == currentProjectID, current == currentFrameIndex,
+                    input == syncedFrames,
+                    layer == engine.layer, side == engine.side,
+                    fill == originalSettings,
+                    canvas == CGSize(width: canvasWidth, height: canvasHeight),
+                    brush == .fill, !isPlaying, !locked.contains(layer)
+                else { return }
+                if preview {
+                    fillPreview = changes
+                    previewIndex =
+                        changes[current] == nil ? changes.keys.min() : current
+                    if changes.isEmpty && fill.mode == .replace {
+                        fillError = "No matching pixels."
+                    }
+                } else {
+                    if changes.isEmpty {
+                        cancelFill()
+                    } else {
+                        commitFill(changes)
+                    }
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                if interactive { return }
+                cancelFill()
+                fillError =
+                    error as? FillMask.MaskError == .nearEdge
+                    ? "Tap farther from the edge or reduce gap closing."
+                    : "Fill failed."
+            }
+        }
+    }
+
+    private func fillTouch(_ phase: TouchPhase, point: CGPoint, size: CGSize) {
+        guard !fillBusy, gestureBaseZoom == nil else { return }
+        if fill.mode == .polygon {
+            switch phase {
+            case .began:
+                originalVertices = draft
+                draggedVertex = draft.indices.first { i in
+                    hypot(
+                        (draft[i].x - point.x) * size.width,
+                        (draft[i].y - point.y) * size.height
+                    ) * zoom < 15
+                }
+            case .moved:
+                if let i = draggedVertex { draft[i] = point }
+            case .ended:
+                if draggedVertex == 0 && draft.count >= 3
+                    && originalVertices == draft
+                {
+                    computeFill(preview: false)
+                    return
+                }
+                if draggedVertex == nil { draft.append(point) }
+                draggedVertex = nil
+            case .cancelled:
+                draft = originalVertices
+                draggedVertex = nil
+            }
+            updatePolygon()
+            return
+        }
+        switch phase {
+        case .began:
+            cancelFill()
+            draft = [point]
+        case .moved, .ended:
+            guard let first = draft.first, let last = draft.last else { return }
+            if fill.mode.path {
+                if hypot(last.x - point.x, last.y - point.y) > 0.0005 {
+                    draft.append(point)
+                }
+            } else if fill.mode == .gradient {
+                draft = [first, point]
+            } else {
+                draft = [point]
+            }
+            if phase == .ended {
+                if fill.mode.path && draft.count < 3 {
+                    cancelFill()
+                    return
+                }
+                computeFill(preview: fill.mode == .replace)
+                return
+            }
+        case .cancelled:
+            cancelFill()
+            return
+        }
+        if fill.live && fill.mode != .replace
+            && (!fill.mode.path || draft.count >= 3)
+        {
+            computeFill(preview: true)
+        }
+    }
+
+    private func updatePolygon() {
+        if fill.live && draft.count >= 3 {
+            computeFill(preview: true)
+        } else {
+            fillTask?.cancel()
+            previewRunning = false
+            fillPreview = [:]
+        }
+    }
+
+    private func drawDraft(_ context: GraphicsContext, _ size: CGSize) {
+        guard brush == .fill, !draft.isEmpty, !isPlaying else { return }
+        let vertices = draft.map {
+            CGPoint(x: $0.x * size.width, y: $0.y * size.height)
+        }
+        var path = Path()
+        path.addLines(vertices)
+        if fill.mode.path { path.closeSubpath() }
+        context.stroke(
+            path,
+            with: .color(MirrorShadeTheme.highlight),
+            lineWidth: 1.5 / zoom
+        )
+        if (mirrorMode || fill.mode == .mirror) && fill.mode.path {
+            var reflected = context
+            reflected.translateBy(
+                x: fill.vertical ? 0 : size.width,
+                y: fill.vertical ? size.height : 0
+            )
+            reflected.scaleBy(
+                x: fill.vertical ? 1 : -1,
+                y: fill.vertical ? -1 : 1
+            )
+            reflected.stroke(
+                path,
+                with: .color(MirrorShadeTheme.highlight),
+                lineWidth: 1.5 / zoom
+            )
+        }
+        if fill.mode == .polygon || fill.mode == .gradient {
+            for (i, p) in vertices.enumerated() {
+                let radius = (i == 0 ? 6.0 : 4.0) / zoom
+                context.fill(
+                    Path(
+                        ellipseIn: CGRect(
+                            x: p.x - radius,
+                            y: p.y - radius,
+                            width: radius * 2,
+                            height: radius * 2
+                        )
+                    ),
+                    with: .color(
+                        i == 0
+                            ? MirrorShadeTheme.highlight : MirrorShadeTheme.text
+                    )
+                )
+            }
+        }
+    }
+
+    private var fillControls: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack {
+                Button {
+                    showFill = true
+                } label: {
+                    Label(
+                        LocalizedStringKey(fill.mode.rawValue),
+                        systemImage: "slider.horizontal.3"
+                    )
+                }
+                .accessibilityHint("Choose a fill mode and adjust settings.")
+                if fillBusy {
+                    ProgressView()
+                    Button("Cancel", systemImage: "xmark") { cancelFill() }
+                        .labelStyle(.iconOnly)
+                } else if fill.mode == .polygon {
+                    Button("Remove point", systemImage: "delete.left") {
+                        if !draft.isEmpty {
+                            draft.removeLast()
+                            updatePolygon()
+                        }
+                    }.labelStyle(.iconOnly).disabled(draft.isEmpty)
+                    Button("Apply") { computeFill(preview: false) }.disabled(
+                        draft.count < 3
+                    )
+                    Button("Cancel", systemImage: "xmark") { cancelFill() }
+                        .labelStyle(.iconOnly)
+                } else if fill.mode == .replace && !fillPreview.isEmpty {
+                    Button("Apply") { commitFill(fillPreview) }
+                    Button("Cancel", systemImage: "xmark") { cancelFill() }
+                        .labelStyle(.iconOnly)
+                    Text("Preview")
+                    ForEach(fillPreview.keys.sorted(), id: \.self) { i in
+                        Button(frames[i].name) { previewIndex = i }
+                            .tint(
+                                previewIndex == i
+                                    ? MirrorShadeTheme.highlight
+                                    : MirrorShadeTheme.muted
+                            )
+                    }
+                } else {
+                    if fill.mode == .replace {
+                        Text("Tap to preview the replacement.")
+                    } else {
+                        Text(LocalizedStringKey(layer.rawValue))
+                    }
+                    Text(fill.opacity, format: .percent).accessibilityLabel(
+                        "Fill opacity"
+                    )
+                }
+            }
+            .buttonStyle(.bordered)
+            .font(.subheadline)
+            .frame(minHeight: 44)
+        }
+    }
+
     var body: some View {
+        editor
+            .sheet(isPresented: $showFill) {
+                FillPanel(
+                    settings: $fill,
+                    selection: $selectedFrames,
+                    category: $fillTag,
+                    frames: frames,
+                    tags: tags,
+                    hasTexture: referenceImageData != nil,
+                    mirror: mirrorMode
+                )
+                .environment(\.locale, Locale(identifier: appLanguage))
+            }
+            .alert(
+                fillError ?? "Fill failed.",
+                isPresented: Binding(
+                    get: { fillError != nil },
+                    set: { if !$0 { fillError = nil } }
+                )
+            ) { Button("OK") { fillError = nil } }
+            .onChange(of: fill) {
+                cancelFill()
+                UserDefaults.standard.set(
+                    try? JSONEncoder().encode(fill),
+                    forKey: "fill.settings"
+                )
+            }
+            .onChange(of: side) { endMovement(); cancelFill() }
+            .onChange(of: layer) { cancelFill() }
+            .onChange(of: brush) { cancelFill() }
+            .onChange(of: selectedColor) { cancelFill() }
+            .onChange(of: visibleLayers) { cancelFill() }
+            .onChange(of: locked) {
+                cancelFill()
+                scheduleAutosave()
+            }
+            .onChange(of: isPlaying) { endMovement(); cancelFill() }
+            .onChange(of: mirrorMode) { cancelFill() }
+            .onChange(of: handMode) { endMovement(); cancelFill() }
+            .onChange(of: moveCharacter) { endMovement() }
+            .onChange(of: currentFrameIndex) { endMovement() }
+            .onChange(of: currentProjectID) { endMovement() }
+            .onChange(of: referenceEditMode) { endMovement() }
+            .onChange(of: showFill) {
+                if showFill {
+                    cancelFill()
+                    if fillTag == nil { fillTag = selectedTagID }
+                }
+            }
+            .onDisappear { cancelFill() }
+            .environment(\.locale, Locale(identifier: appLanguage))
+            .tint(MirrorShadeTheme.highlight)
+    }
+
+    private var editor: some View {
         VStack(spacing: 6) {
             header
             sideBar
@@ -185,16 +590,17 @@ struct ContentView: View {
             toolDock
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(Color(red: 0.05, green: 0.05, blue: 0.08).ignoresSafeArea())
-        .foregroundStyle(.white)
+        .padding(.vertical, 4)
+        .background(MirrorShadeTheme.background.ignoresSafeArea())
+        .foregroundStyle(MirrorShadeTheme.text)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) { settingsSheet }
         .sheet(isPresented: $showLayers) { layersSheet }
         .sheet(isPresented: $showProjects) { projectsSheet }
         .sheet(isPresented: $showReference) { referenceSheet }
+        .onChange(of: showTagManager) { cancelFill() }
         .sheet(isPresented: $showTagManager) { tagManagerSheet }
-        .sheet(isPresented: $showShare) { ActivityView(items: shareItems) }
+        .sheet(item: $shareRequest) { request in ActivityView(items: request.urls) }
         .alert("Export fehlgeschlagen", isPresented: $showExportError) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -204,6 +610,7 @@ struct ContentView: View {
             // Letztes Projekt automatisch öffnen
             if !didLoadInitialProject {
                 didLoadInitialProject = true
+                projectName = localizedName("My character")
                 if let latest = projects.first {
                     loadProject(latest)
                 }
@@ -222,9 +629,18 @@ struct ContentView: View {
         // Autosave (SwiftData), leicht verzögert
         .onChange(of: strokes) { _, _ in scheduleAutosave() }
         .onChange(of: frames) { _, _ in scheduleAutosave() }
-        .onChange(of: canvasWidth) { _, _ in scheduleAutosave() }
-        .onChange(of: canvasHeight) { _, _ in scheduleAutosave() }
-        .onChange(of: referenceImageData) { _, _ in scheduleAutosave() }
+        .onChange(of: canvasWidth) {
+            cancelFill()
+            scheduleAutosave()
+        }
+        .onChange(of: canvasHeight) {
+            cancelFill()
+            scheduleAutosave()
+        }
+        .onChange(of: referenceImageData) {
+            cancelFill()
+            scheduleAutosave()
+        }
         .onChange(of: fps) { _, _ in scheduleAutosave() }
         .onChange(of: tags) { _, _ in scheduleAutosave() }
         .onChange(of: referenceTransform) { _, _ in scheduleAutosave() }
@@ -234,56 +650,81 @@ struct ContentView: View {
     // MARK: Kopfzeile (kompakt)
 
     private var header: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "paintbrush.pointed.fill")
-                .font(.system(size: 14, weight: .bold))
-                .frame(width: 30, height: 30)
-                .background(Color.purple, in: RoundedRectangle(cornerRadius: 9))
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Mirror Shade").font(.system(size: 15, weight: .bold))
-                    .lineLimit(1)
-                Text(
-                    lastSavedAt == nil
-                        ? "\(canvasWidth) × \(canvasHeight) px"
-                        : "\(projectName) · gespeichert"
+        HStack(spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Mirror Shade").font(.subheadline.bold())
+                    if lastSavedAt == nil {
+                        Text("\(canvasWidth) × \(canvasHeight) px").font(
+                            .caption2
+                        )
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            Text("\(projectName) · gespeichert")
+                            Text("Saved")
+                        }.font(.caption2)
+                    }
+                }
+                Image(
+                    systemName: lastSavedAt == nil
+                        ? "paintbrush.pointed.fill" : "checkmark.circle.fill"
                 )
-                .font(.system(size: 10)).foregroundStyle(.white.opacity(0.6))
-                .lineLimit(1)
+                .foregroundStyle(MirrorShadeTheme.highlight)
+                .accessibilityLabel(
+                    lastSavedAt == nil ? "Mirror Shade" : "Saved"
+                )
             }
-            Spacer()
-            iconButton("arrow.uturn.backward", disabled: undoStack.isEmpty) {
-                undo()
+            Spacer(minLength: 0)
+            iconButton(
+                "arrow.uturn.backward",
+                "Undo",
+                disabled: undoStack.isEmpty
+            ) { undo() }
+            iconButton(
+                "arrow.uturn.forward",
+                "Redo",
+                disabled: redoStack.isEmpty
+            ) { redo() }
+            iconButton("checkmark.circle", "Jetzt speichern") {
+                saveProject(explicit: true)
             }
-            iconButton("arrow.uturn.forward", disabled: redoStack.isEmpty) {
-                redo()
+            iconButton("folder", "Projekte") { showProjects = true }
+            iconButton("slider.horizontal.3", "Settings") {
+                showSettings = true
             }
-            iconButton("checkmark.circle") { saveProject(explicit: true) }
-            iconButton("folder") { showProjects = true }
-            iconButton("slider.horizontal.3") { showSettings = true }
-            exportMenu
+            exportMenu.accessibilityLabel("Export")
         }
     }
 
     private func iconButton(
         _ name: String,
+        _ label: LocalizedStringKey,
         disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: name)
-                .frame(width: 32, height: 32)
+                .frame(width: 44, height: 44)
                 .background(
-                    Color.white.opacity(0.10),
+                    MirrorShadeTheme.button,
                     in: RoundedRectangle(cornerRadius: 9)
                 )
                 .opacity(disabled ? 0.35 : 1)
         }
+        .accessibilityLabel(Text(label))
         .disabled(disabled)
+    }
+
+    private func localizedName(_ key: String) -> String {
+        String(
+            localized: String.LocalizationValue(key),
+            locale: Locale(identifier: appLanguage)
+        )
     }
 
     private var exportMenu: some View {
         Menu {
-            Section("Aktuelle Seite (\(side.rawValue))") {
+            Section("Aktuelle Seite (\(localizedName(side.rawValue)))") {
                 ForEach(ExportFormat.allCases) { format in
                     Button(format.rawValue) {
                         exportImage(format: format, sides: [side])
@@ -296,7 +737,7 @@ struct ContentView: View {
                 }
             }
             Section(
-                "Animation: \(selectedTag?.name ?? "Alle Frames") (\(playbackIndices.count) Frames, \(side.rawValue))"
+                "Animation: \(selectedTag?.name ?? localizedName("All frames")) (\(playbackIndices.count) Frames, \(localizedName(side.rawValue)))"
             ) {
                 Button("Animiertes GIF", systemImage: "play.rectangle") {
                     exportGIF()
@@ -314,9 +755,9 @@ struct ContentView: View {
             }
         } label: {
             Image(systemName: "square.and.arrow.up")
-                .frame(width: 32, height: 32)
+                .frame(width: 44, height: 44)
                 .background(
-                    Color.purple.opacity(0.55),
+                    MirrorShadeTheme.accent.opacity(0.55),
                     in: RoundedRectangle(cornerRadius: 9)
                 )
         }
@@ -324,48 +765,84 @@ struct ContentView: View {
 
     // MARK: Vorder-/Rückseite + Spiegel + Ghost + Ebene
 
-    private var sideBar: some View {
-        HStack(spacing: 8) {
-            Picker("Seite", selection: $side) {
-                ForEach(CanvasSide.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 280)
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
-            toggleChip(
-                icon: "rectangle.split.2x1",
-                label: "Spiegel",
-                isOn: mirrorMode
-            ) {
-                mirrorMode.toggle()
-            }
-            toggleChip(icon: "eye", label: "Ghost", isOn: onionSkin) {
-                onionSkin.toggle()
-            }
-            Spacer()
-            Menu {
-                ForEach(LayerKind.allCases) { kind in
+    private var sideBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(CanvasSide.allCases) { item in
                     Button {
-                        layer = kind
+                        side = item
                     } label: {
-                        Label(
-                            kind.rawValue,
-                            systemImage: layer == kind
-                                ? "checkmark" : "square.stack.3d.up"
-                        )
+                        Text(LocalizedStringKey(item.rawValue))
+                            .font(.subheadline.bold()).fixedSize()
+                            .padding(.horizontal, 8).frame(minHeight: 44)
+                            .background(
+                                side == item
+                                    ? MirrorShadeTheme.highlight
+                                    : MirrorShadeTheme.button,
+                                in: Capsule()
+                            )
+                            .foregroundStyle(
+                                side == item
+                                    ? MirrorShadeTheme.background
+                                    : MirrorShadeTheme.text
+                            )
                     }
+                    .accessibilityHint("Seite")
+                    .accessibilityAddTraits(side == item ? .isSelected : [])
                 }
-                Divider()
-                Button("Ebenen verwalten …", systemImage: "square.3.layers.3d")
-                { showLayers = true }
-            } label: {
-                Label(layer.rawValue, systemImage: "square.stack.3d.up")
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 10).frame(height: 32)
-                    .background(Color.purple.opacity(0.35), in: Capsule())
+                toggleChip(
+                    icon: "rectangle.split.2x1",
+                    label: "Spiegel",
+                    isOn: mirrorMode
+                ) {
+                    mirrorMode.toggle()
+                }
+                toggleChip(icon: "eye", label: "Ghost", isOn: onionSkin) {
+                    onionSkin.toggle()
+                }
+                Spacer()
+                Menu {
+                    ForEach(LayerKind.allCases) { kind in
+                        Button {
+                            layer = kind
+                        } label: {
+                            Label(
+                                LocalizedStringKey(kind.rawValue),
+                                systemImage: layer == kind
+                                    ? "checkmark" : "square.stack.3d.up"
+                            )
+                        }
+                    }
+                    Divider()
+                    Button(
+                        "Ebenen verwalten …",
+                        systemImage: "square.3.layers.3d"
+                    ) { showLayers = true }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(
+                            systemName: locked.contains(layer)
+                                ? "lock.fill" : "square.stack.3d.up"
+                        )
+                        if sizeClass != .compact {
+                            Text(LocalizedStringKey(layer.rawValue))
+                        }
+                    }
+                    .font(.subheadline.bold())
+                    .padding(.horizontal, 6).frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel(
+                        Text(LocalizedStringKey(layer.rawValue))
+                    )
+                    .background(
+                        MirrorShadeTheme.accent.opacity(0.35),
+                        in: Capsule()
+                    )
+                }
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: side)
+        .animation(.easeInOut(duration: 0.18), value: side)
     }
 
     private func toggleChip(
@@ -375,13 +852,18 @@ struct ContentView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Label(label, systemImage: icon)
-                .font(.system(size: 12, weight: .semibold))
-                .padding(.horizontal, 9).frame(height: 32)
-                .background(
-                    isOn ? Color.purple : Color.white.opacity(0.10),
-                    in: Capsule()
-                )
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                if sizeClass != .compact { Text(LocalizedStringKey(label)) }
+            }
+            .font(.subheadline.bold())
+            .padding(.horizontal, 6).frame(minWidth: 44, minHeight: 44)
+            .accessibilityLabel(Text(LocalizedStringKey(label)))
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+            .background(
+                isOn ? MirrorShadeTheme.accent : MirrorShadeTheme.button,
+                in: Capsule()
+            )
         }
     }
 
@@ -413,13 +895,16 @@ struct ContentView: View {
                 if referenceVisible, let referenceImage, referenceOverDrawing {
                     referenceLayer(referenceImage, size: size)
                 }
-                if let hoverPoint, !referenceEditMode {
+                if let hoverPoint, !referenceEditMode, !handMode {
                     let diameter = max(
                         4,
                         brushSize / Double(canvasWidth) * size.width
                     )
                     Circle()
-                        .stroke(Color.purple.opacity(0.8), lineWidth: 1.5)
+                        .stroke(
+                            MirrorShadeTheme.accent.opacity(0.8),
+                            lineWidth: 1.5
+                        )
                         .frame(width: diameter, height: diameter)
                         .offset(
                             x: (hoverPoint.x - 0.5) * size.width,
@@ -431,7 +916,7 @@ struct ContentView: View {
                     onTouch: { touch in handleTouch(touch, size: size) },
                     onMultiTouch: {
                         cancelCurrentStroke()
-                        handBasePan = nil
+                        endMovement()
                         referenceDragBase = nil
                     },
                     onHover: { location in
@@ -447,17 +932,21 @@ struct ContentView: View {
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay {
                 RoundedRectangle(cornerRadius: 6)
-                    .stroke(Color.white.opacity(0.25), lineWidth: 1)
-                if mirrorMode {
-                    Rectangle().fill(Color.purple.opacity(0.5))
-                        .frame(width: 1, height: size.height)
+                    .stroke(MirrorShadeTheme.divider, lineWidth: 1)
+                if mirrorMode || (brush == .fill && fill.mode == .mirror) {
+                    let horizontalAxis = brush == .fill && fill.vertical
+                    Rectangle().fill(MirrorShadeTheme.accent.opacity(0.5))
+                        .frame(
+                            width: horizontalAxis ? size.width : 1,
+                            height: horizontalAxis ? 1 : size.height
+                        )
                 }
             }
             .overlay {
                 if referenceEditMode {
                     RoundedRectangle(cornerRadius: 6)
                         .stroke(
-                            Color.purple,
+                            MirrorShadeTheme.accent,
                             style: StrokeStyle(lineWidth: 2, dash: [7, 5])
                         )
                 }
@@ -479,14 +968,14 @@ struct ContentView: View {
                         Button("Fertig") { referenceEditMode = false }
                             .font(.system(size: 11, weight: .bold))
                             .padding(.horizontal, 8).frame(height: 24)
-                            .background(Color.purple, in: Capsule())
+                            .background(MirrorShadeTheme.accent, in: Capsule())
                     }
                     .padding(.horizontal, 10).frame(height: 32)
                     .background(Color.black.opacity(0.65), in: Capsule())
                     .padding(6)
                 }
             }
-            .overlay(alignment: .bottomTrailing) {
+            .overlay(alignment: handMode && moveCharacter ? .topTrailing : .bottomTrailing) {
                 Button {
                     withAnimation {
                         zoom = 1
@@ -494,7 +983,11 @@ struct ContentView: View {
                     }
                 } label: {
                     Label {
-                        Text(zoom, format: .percent.precision(.fractionLength(0)).rounded(rule: .towardZero))
+                        Text(
+                            zoom,
+                            format: .percent.precision(.fractionLength(0))
+                                .rounded(rule: .towardZero)
+                        )
                     } icon: {
                         Image(systemName: "magnifyingglass")
                     }
@@ -512,7 +1005,10 @@ struct ContentView: View {
                     )
                     .font(.system(size: 11, weight: .bold))
                     .padding(.horizontal, 8).frame(height: 26)
-                    .background(Color.purple.opacity(0.8), in: Capsule())
+                    .background(
+                        MirrorShadeTheme.accent.opacity(0.8),
+                        in: Capsule()
+                    )
                     .padding(6)
                 }
             }
@@ -588,6 +1084,134 @@ struct ContentView: View {
         }
     }
 
+    // Keep view panning separate from edits to the document.
+    @State private var moveCharacter = false
+    @State private var dragOrigin: CGPoint?
+    @State private var characterDelta = CGSize.zero
+    @State private var groundTask: Task<Void, Never>?
+
+    private var movableLayers: Set<LayerKind> { visibleLayers.subtracting(locked) }
+
+    private func endMovement() {
+        dragOrigin = nil
+        handBasePan = nil
+        characterDelta = .zero
+        groundTask?.cancel()
+        groundTask = nil
+    }
+
+    private func translateCharacter(_ pixels: CGSize) {
+        guard pixels != .zero, !isPlaying else { return }
+        let layers = movableLayers
+        guard strokes.contains(where: { $0.side == side && layers.contains($0.layer) }) else {
+            fillError = "No artwork on visible unlocked layers."
+            return
+        }
+        let delta = CGSize(width: pixels.width / CGFloat(canvasWidth),
+                           height: pixels.height / CGFloat(canvasHeight))
+        pushHistory()
+        for i in strokes.indices where strokes[i].side == side && layers.contains(strokes[i].layer) {
+            strokes[i].translate(by: delta)
+        }
+    }
+
+    private func moveTouch(_ touch: PencilTouch, size: CGSize) {
+        let position = touch.windowLocation
+        switch touch.phase {
+        case .began:
+            endMovement()
+            dragOrigin = position
+            handBasePan = panOffset
+        case .moved, .ended:
+            guard let start = dragOrigin, let base = handBasePan, size.width > 0, size.height > 0 else { return }
+            let dx = position.x - start.x
+            let dy = position.y - start.y
+            if moveCharacter {
+                characterDelta = CGSize(
+                    width: (dx * CGFloat(canvasWidth) / (size.width * zoom)).rounded(),
+                    height: (dy * CGFloat(canvasHeight) / (size.height * zoom)).rounded()
+                )
+                if touch.phase == .ended { translateCharacter(characterDelta) }
+            } else {
+                // Both points are in the stationary window, even while the canvas moves.
+                let extent = CGSize(width: size.width * (1 + zoom) / 2,
+                                    height: size.height * (1 + zoom) / 2)
+                panOffset = clampedPan(CGSize(width: base.width + dx, height: base.height + dy),
+                    containerSize: CGSize(width: max(0, extent.width - 44), height: max(0, extent.height - 44)))
+            }
+            if touch.phase == .ended { endMovement() }
+        case .cancelled:
+            if let base = handBasePan { panOffset = base }
+            endMovement()
+        }
+    }
+
+    private func alignGround() {
+        endMovement()
+        let input = strokes
+        let frame = currentFrameIndex
+        let engine = FillEngine(width: canvasWidth, height: canvasHeight, side: side, layer: layer,
+                                visible: movableLayers, settings: fill, color: RGBA(selectedColor),
+                                points: [], mirror: false, texture: nil)
+        groundTask = Task {
+            defer { if !Task.isCancelled { groundTask = nil } }
+            do {
+                let distance = try await engine.bottomPadding(input)
+                guard !Task.isCancelled, frame == currentFrameIndex, input == strokes,
+                      side == engine.side, movableLayers == engine.visible,
+                      canvasWidth == engine.width, canvasHeight == engine.height else { return }
+                guard let distance else {
+                    fillError = "No artwork on visible unlocked layers."
+                    return
+                }
+                translateCharacter(CGSize(width: 0, height: distance))
+            } catch {
+                if !Task.isCancelled { fillError = "Fill failed." }
+            }
+        }
+    }
+
+    private var movementControls: some View {
+        VStack(spacing: 4) {
+            HStack {
+                Picker("Bewegen", selection: $moveCharacter) {
+                    Text("Viewport").tag(false)
+                    Text("Character").tag(true)
+                }
+                .pickerStyle(.segmented)
+                if moveCharacter {
+                    Button("Ground", systemImage: "arrow.down.to.line") { alignGround() }
+                        .buttonStyle(.bordered)
+                        .accessibilityHint("Align the lowest painted pixel with the bottom edge.")
+                        .disabled(groundTask != nil)
+                }
+            }
+            if moveCharacter {
+                HStack(spacing: 6) {
+                    nudge("Move left", "arrow.left", -1, 0)
+                    nudge("Move up", "arrow.up", 0, -1)
+                    nudge("Move down", "arrow.down", 0, 1)
+                    nudge("Move right", "arrow.right", 1, 0)
+                    if groundTask != nil { ProgressView() }
+                }
+                Text("Drag visible unlocked layers on this side of the current frame.")
+                    .font(.caption).foregroundStyle(MirrorShadeTheme.muted)
+            }
+        }
+        .disabled(isPlaying)
+    }
+
+    private func nudge(_ title: LocalizedStringKey, _ symbol: String, _ x: Int, _ y: Int) -> some View {
+        Button {
+            endMovement()
+            translateCharacter(CGSize(width: x, height: y))
+        } label: {
+            Image(systemName: symbol).frame(minWidth: 44, minHeight: 44)
+                .background(MirrorShadeTheme.button, in: RoundedRectangle(cornerRadius: 10))
+        }
+        .accessibilityLabel(Text(title))
+    }
+
     private func clampedPan(_ pan: CGSize, containerSize: CGSize) -> CGSize {
         CGSize(
             width: min(
@@ -607,7 +1231,7 @@ struct ContentView: View {
             x: min(max(touch.location.x / size.width, 0), 1),
             y: min(max(touch.location.y / size.height, 0), 1)
         )
-        lastPressure = touch.pressure
+        if !handMode { lastPressure = touch.pressure }
 
         // Referenzbild verschieben
         if referenceEditMode {
@@ -629,28 +1253,21 @@ struct ContentView: View {
 
         guard !isPlaying else { return }
 
-        // Hand-Werkzeug: Canvas verschieben
         if handMode {
-            switch touch.phase {
-            case .began:
-                handBasePan = panOffset
-                referenceDragBase = (referenceTransform, point)
-            case .moved:
-                if let base = handBasePan, let drag = referenceDragBase {
-                    panOffset = CGSize(
-                        width: base.width + (point.x - drag.start.x)
-                            * size.width * zoom,
-                        height: base.height + (point.y - drag.start.y)
-                            * size.height * zoom
-                    )
-                }
-            case .ended, .cancelled:
-                handBasePan = nil
-                referenceDragBase = nil
-            }
+            moveTouch(touch, size: size)
             return
         }
 
+        guard !locked.contains(layer), visibleLayers.contains(layer) else {
+            if touch.phase == .began {
+                fillError = "Unlock and show the active layer first."
+            }
+            return
+        }
+        if brush == .fill {
+            fillTouch(touch.phase, point: point, size: size)
+            return
+        }
         switch touch.phase {
         case .began:
             guard gestureBaseZoom == nil else { return }
@@ -744,7 +1361,7 @@ struct ContentView: View {
     private func cancelCurrentStroke() {
         guard isDrawing else { return }
         if let snapshot = undoStack.last {
-            strokes = snapshot
+            strokes = snapshot[currentFrameIndex] ?? strokes
             undoStack.removeLast()
         }
         currentPoints = []
@@ -771,7 +1388,8 @@ struct ContentView: View {
     private func erase(at point: CGPoint) {
         let threshold = max(brushSize / Double(canvasWidth), 0.01)
         strokes.removeAll { stroke in
-            stroke.side == side && visibleLayers.contains(stroke.layer)
+            stroke.side == side && !locked.contains(stroke.layer)
+                && visibleLayers.contains(stroke.layer)
                 && stroke.points.contains {
                     hypot($0.x - point.x, $0.y - point.y) < threshold
                 }
@@ -786,7 +1404,8 @@ struct ContentView: View {
         if isPlaying, allFrames.indices.contains(playbackIndex) {
             activeStrokes = allFrames[playbackIndex].strokes
         } else {
-            activeStrokes = strokes
+            activeStrokes =
+                fillPreview[previewIndex ?? currentFrameIndex] ?? strokes
         }
 
         if !isPlaying {
@@ -797,7 +1416,7 @@ struct ContentView: View {
                 }
             }
             // Onion-Skin: vorheriger Animations-Frame
-            if onionFrame, currentFrameIndex > 0,
+            if onionFrame, previewIndex == nil, currentFrameIndex > 0,
                 allFrames.indices.contains(currentFrameIndex - 1)
             {
                 for stroke in allFrames[currentFrameIndex - 1].strokes
@@ -809,9 +1428,15 @@ struct ContentView: View {
         for kind in LayerKind.allCases where visibleLayers.contains(kind) {
             for stroke in activeStrokes
             where stroke.side == side && stroke.layer == kind {
-                render(stroke, in: context, size: size)
+                var drawing = context
+                if handMode && moveCharacter && !isPlaying && !locked.contains(kind) {
+                    drawing.translateBy(x: characterDelta.width * size.width / CGFloat(canvasWidth),
+                                        y: characterDelta.height * size.height / CGFloat(canvasHeight))
+                }
+                render(stroke, in: drawing, size: size)
             }
         }
+        drawDraft(context, size)
         if !isPlaying, brush != .eraser, !currentPoints.isEmpty {
             let preview = makeStroke(points: currentPoints)
             render(preview, in: context, size: size)
@@ -837,6 +1462,35 @@ struct ContentView: View {
         case .rimLight: ctx.blendMode = .screen
         default: ctx.blendMode = stroke.layer.blendMode
         }
+        if let data = stroke.fillPNG {
+            let key = stroke.id as NSUUID
+            guard
+                let image = Self.rasterCache.object(forKey: key)
+                    ?? UIImage(data: data)
+            else { return }
+            if Self.rasterCache.object(forKey: key) == nil {
+                Self.rasterCache.setObject(
+                    image,
+                    forKey: key,
+                    cost: Int(image.size.width * image.size.height * 4)
+                )
+            }
+            if let shift = stroke.rasterOffset {
+                ctx.translateBy(x: shift.width * size.width, y: shift.height * size.height)
+            }
+            if stroke.flipped == true {
+                ctx.translateBy(x: size.width, y: 0)
+                ctx.scaleBy(x: -1, y: 1)
+            }
+            ctx.opacity = stroke.opacity * extraOpacity
+            ctx.draw(
+                Image(uiImage: image).interpolation(
+                    stroke.pixelArt == true ? .none : .high
+                ),
+                in: CGRect(origin: .zero, size: size)
+            )
+            return
+        }
         if stroke.brush == .airbrush {
             ctx.addFilter(.blur(radius: max(1, (1 - stroke.hardness) * 14)))
         }
@@ -854,9 +1508,15 @@ struct ContentView: View {
         )
 
         if stroke.filled {
-            var path = smoothedPath(pts)
-            path.closeSubpath()
-            ctx.fill(path, with: paint)
+            let path = DrawingRenderer.fillPath(
+                pts,
+                polygon: stroke.polygon == true
+            )
+            ctx.fill(
+                Path(path.cgPath),
+                with: paint,
+                style: FillStyle(eoFill: stroke.evenOdd == true)
+            )
             return
         }
         if pts.count == 1 {
@@ -969,7 +1629,7 @@ struct ContentView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 tagChip(
-                    name: "Alle",
+                    name: localizedName("All frames"),
                     color: .white,
                     count: syncedFrames.count,
                     selected: selectedTagID == nil
@@ -992,8 +1652,8 @@ struct ContentView: View {
                 } label: {
                     Label("Tags", systemImage: "tag.fill")
                         .font(.system(size: 11, weight: .bold))
-                        .padding(.horizontal, 9).frame(height: 28)
-                        .background(Color.white.opacity(0.12), in: Capsule())
+                        .padding(.horizontal, 9).frame(minHeight: 34)
+                        .background(MirrorShadeTheme.button, in: Capsule())
                 }
             }
             .padding(.horizontal, 2)
@@ -1014,9 +1674,9 @@ struct ContentView: View {
                 Text("\(count)").font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.65))
             }
-            .padding(.horizontal, 9).frame(height: 28)
+            .padding(.horizontal, 9).frame(minHeight: 34)
             .background(
-                selected ? Color.purple : Color.white.opacity(0.08),
+                selected ? MirrorShadeTheme.accent : MirrorShadeTheme.button,
                 in: Capsule()
             )
             .overlay(
@@ -1041,6 +1701,7 @@ struct ContentView: View {
     private func assignTag(_ tagID: UUID?, toFrameAt index: Int) {
         syncCurrentFrame()
         guard frames.indices.contains(index) else { return }
+        cancelFill()
         frames[index].tagID = tagID
         scheduleAutosave()
     }
@@ -1090,9 +1751,9 @@ struct ContentView: View {
                 }
             } label: {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .frame(width: 34, height: 44)
+                    .frame(width: 44, height: 44)
                     .background(
-                        Color.purple,
+                        MirrorShadeTheme.accent,
                         in: RoundedRectangle(cornerRadius: 10)
                     )
             }
@@ -1127,10 +1788,11 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "square.2.layers.3d")
                             .font(.system(size: 12))
-                            .frame(width: 26, height: 24)
+                            .frame(width: 34, height: 32)
                             .background(
                                 onionFrame
-                                    ? Color.purple : Color.white.opacity(0.10),
+                                    ? MirrorShadeTheme.accent
+                                    : MirrorShadeTheme.button,
                                 in: RoundedRectangle(cornerRadius: 7)
                             )
                     }
@@ -1139,7 +1801,7 @@ struct ContentView: View {
         }
         .padding(6)
         .background(
-            Color.white.opacity(0.06),
+            MirrorShadeTheme.panel,
             in: RoundedRectangle(cornerRadius: 14)
         )
     }
@@ -1152,9 +1814,9 @@ struct ContentView: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .semibold))
-                .frame(width: 30, height: 24)
+                .frame(width: 38, height: 32)
                 .background(
-                    Color.white.opacity(0.10),
+                    MirrorShadeTheme.button,
                     in: RoundedRectangle(cornerRadius: 7)
                 )
                 .opacity(disabled ? 0.35 : 1)
@@ -1173,7 +1835,10 @@ struct ContentView: View {
                         Path(CGRect(origin: .zero, size: size)),
                         with: .color(Color(white: 0.92))
                     )
-                    for stroke in frame.strokes where stroke.side == side {
+                    for stroke in fillPreview[index] ?? frame.strokes
+                    where stroke.side == side
+                        && visibleLayers.contains(stroke.layer)
+                    {
                         render(stroke, in: context, size: size)
                     }
                 }
@@ -1182,8 +1847,9 @@ struct ContentView: View {
                 .overlay {
                     RoundedRectangle(cornerRadius: 6)
                         .stroke(
-                            index == currentFrameIndex
-                                ? Color.purple : Color.white.opacity(0.2),
+                            index == (previewIndex ?? currentFrameIndex)
+                                ? MirrorShadeTheme.accent
+                                : Color.white.opacity(0.2),
                             lineWidth: index == currentFrameIndex ? 2 : 1
                         )
                 }
@@ -1231,11 +1897,11 @@ struct ContentView: View {
         syncCurrentFrame()
         currentFrameIndex = index
         strokes = frames[index].strokes
-        undoStack.removeAll()
-        redoStack.removeAll()
+        cancelFill()
     }
 
     private func addFrame(duplicate: Bool) {
+        cancelFill()
         isPlaying = false
         syncCurrentFrame()
         let newFrame = AnimationFrame(
@@ -1255,6 +1921,7 @@ struct ContentView: View {
     }
 
     private func deleteFrame() {
+        cancelFill()
         guard frames.count > 1 else { return }
         isPlaying = false
         frames.remove(at: currentFrameIndex)
@@ -1276,9 +1943,33 @@ struct ContentView: View {
                         label: "Bewegen",
                         selected: handMode
                     ) {
+                        referenceEditMode = false
                         handMode = true
                     }
-                    ForEach(BrushKind.allCases) { kind in
+                    toolChip(
+                        icon: BrushKind.fill.icon,
+                        label: BrushKind.fill.rawValue,
+                        selected: !handMode && brush == .fill
+                    ) { selectBrush(.fill) }
+                    .accessibilityHint(
+                        "Choose a fill mode and adjust settings."
+                    )
+                    .simultaneousGesture(
+                        LongPressGesture().onEnded { _ in
+                            selectBrush(.fill)
+                            showFill = true
+                        }
+                    )
+                    Button {
+                        selectBrush(.fill)
+                        showFill = true
+                    } label: {
+                        Image(systemName: "chevron.down.circle").frame(
+                            width: 44,
+                            height: 46
+                        )
+                    }.accessibilityLabel("Fill tools")
+                    ForEach(BrushKind.allCases.filter { $0 != .fill }) { kind in
                         toolChip(
                             icon: kind.icon,
                             label: kind.rawValue,
@@ -1304,94 +1995,110 @@ struct ContentView: View {
                 }
             }
 
-            HStack(spacing: 8) {
-                Text("Größe").font(.system(size: 12)).frame(
-                    width: 44,
-                    alignment: .leading
-                )
-                Slider(value: $brushSize, in: 1...160)
-                Text("\(Int(brushSize))").font(
-                    .system(size: 12).monospacedDigit()
-                )
-                .frame(width: 34, alignment: .trailing)
-                Button {
-                    withAnimation { showBrushPanel.toggle() }
-                } label: {
-                    Image(
-                        systemName: showBrushPanel
-                            ? "chevron.down" : "slider.horizontal.3"
-                    )
-                    .frame(width: 32, height: 32)
-                    .background(
-                        Color.white.opacity(0.10),
-                        in: RoundedRectangle(cornerRadius: 9)
-                    )
-                }
-            }
-
-            if showBrushPanel {
-                sliderRow(
-                    "Deckkraft",
-                    value: $opacity
-                )
-                sliderRow(
-                    "Härte",
-                    value: $hardness
-                )
+            if handMode {
+                movementControls
+            } else if brush == .fill {
+                fillControls
+            } else {
                 HStack(spacing: 8) {
-                    Text("Druck / Tempo").font(.system(size: 12))
-                        .frame(width: 82, alignment: .leading)
-                    ProgressView(value: min(max(lastPressure, 0), 1))
-                    Text(lastPressure, format: .percent.precision(.fractionLength(0)).rounded(rule: .towardZero))
+                    Text("Größe").font(.system(size: 12)).frame(
+                        width: 44,
+                        alignment: .leading
+                    )
+                    Slider(value: $brushSize, in: 1...160)
+                    Text("\(Int(brushSize))").font(
+                        .system(size: 12).monospacedDigit()
+                    )
+                    .frame(width: 34, alignment: .trailing)
+                    Button {
+                        withAnimation { showBrushPanel.toggle() }
+                    } label: {
+                        Image(
+                            systemName: showBrushPanel
+                                ? "chevron.down" : "slider.horizontal.3"
+                        )
+                        .frame(width: 32, height: 32)
+                        .background(
+                            MirrorShadeTheme.button,
+                            in: RoundedRectangle(cornerRadius: 9)
+                        )
+                    }
+                }
+
+                if showBrushPanel {
+                    sliderRow(
+                        "Deckkraft",
+                        value: $opacity
+                    )
+                    sliderRow(
+                        "Härte",
+                        value: $hardness
+                    )
+                    HStack(spacing: 8) {
+                        Text("Druck / Tempo").font(.system(size: 12))
+                            .frame(width: 82, alignment: .leading)
+                        ProgressView(value: min(max(lastPressure, 0), 1))
+                        Text(
+                            lastPressure,
+                            format: .percent.precision(.fractionLength(0))
+                                .rounded(rule: .towardZero)
+                        )
                         .font(.system(size: 12).monospacedDigit())
                         .frame(width: 44, alignment: .trailing)
+                    }
                 }
-            }
 
-            HStack(spacing: 7) {
-                ColorPicker(
-                    "",
-                    selection: $selectedColor,
-                    supportsOpacity: false
-                )
-                .labelsHidden()
-                .frame(width: 34, height: 34)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 7) {
-                        ForEach(Array(palette.enumerated()), id: \.offset) {
-                            _,
-                            color in
-                            Button {
-                                selectedColor = color
-                            } label: {
-                                Circle().fill(color)
-                                    .frame(width: 28, height: 28)
-                                    .overlay(
-                                        Circle().stroke(
-                                            Color.white.opacity(0.35)
+            }
+            if !handMode {
+                HStack(spacing: 7) {
+                    ColorPicker(
+                        "Drawing color",
+                        selection: $selectedColor,
+                        supportsOpacity: false
+                    )
+                    .labelsHidden()
+                    .frame(width: 34, height: 34)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 7) {
+                            ForEach(Array(palette.enumerated()), id: \.offset) {
+                                _,
+                                color in
+                                Button {
+                                    selectedColor = color
+                                } label: {
+                                    Circle().fill(color)
+                                        .frame(width: 30, height: 30)
+                                        .accessibilityLabel("Select color")
+                                        .accessibilityValue(
+                                            Text(verbatim: color.hexString)
                                         )
-                                    )
+                                        .overlay(
+                                            Circle().stroke(
+                                                Color.white.opacity(0.35)
+                                            )
+                                        )
+                                }
                             }
                         }
                     }
+                    Button("Schatten") {
+                        selectedColor = RGBA(selectedColor).celShadow.color
+                    }
+                    .font(.caption.bold())
+                    .padding(.horizontal, 8).frame(minHeight: 38)
+                    .background(MirrorShadeTheme.button, in: Capsule())
+                    Button("Licht") {
+                        selectedColor = RGBA(selectedColor).celLight.color
+                    }
+                    .font(.caption.bold())
+                    .padding(.horizontal, 8).frame(minHeight: 38)
+                    .background(MirrorShadeTheme.button, in: Capsule())
                 }
-                Button("Schatten") {
-                    selectedColor = RGBA(selectedColor).celShadow.color
-                }
-                .font(.system(size: 11, weight: .bold))
-                .padding(.horizontal, 8).frame(height: 30)
-                .background(Color.indigo.opacity(0.55), in: Capsule())
-                Button("Licht") {
-                    selectedColor = RGBA(selectedColor).celLight.color
-                }
-                .font(.system(size: 11, weight: .bold))
-                .padding(.horizontal, 8).frame(height: 30)
-                .background(Color.orange.opacity(0.55), in: Capsule())
             }
         }
         .padding(8)
         .background(
-            Color.white.opacity(0.06),
+            MirrorShadeTheme.panel,
             in: RoundedRectangle(cornerRadius: 16)
         )
     }
@@ -1405,13 +2112,16 @@ struct ContentView: View {
         Button(action: action) {
             VStack(spacing: 2) {
                 Image(systemName: icon).font(.system(size: 16))
-                Text(label).font(.system(size: 9, weight: .semibold)).lineLimit(
-                    1
-                )
+                Text(LocalizedStringKey(label)).font(.caption.weight(.semibold))
+                    .fixedSize()
             }
-            .frame(width: 62, height: 46)
+            .padding(.horizontal, 9)
+            .frame(minWidth: 62, minHeight: 46)
+            .foregroundStyle(
+                selected ? MirrorShadeTheme.background : MirrorShadeTheme.text
+            )
             .background(
-                selected ? Color.purple : Color.white.opacity(0.08),
+                selected ? MirrorShadeTheme.highlight : MirrorShadeTheme.button,
                 in: RoundedRectangle(cornerRadius: 11)
             )
         }
@@ -1422,14 +2132,19 @@ struct ContentView: View {
         value: Binding<Double>
     ) -> some View {
         HStack(spacing: 8) {
-            Text(title).font(.system(size: 12)).frame(
-                width: 62,
+            Text(LocalizedStringKey(title)).font(.caption).fixedSize().frame(
+                minWidth: 62,
                 alignment: .leading
             )
             Slider(value: value, in: 0.05...1)
-            Text(value.wrappedValue, format: .percent.precision(.fractionLength(0)).rounded(rule: .towardZero))
-                .font(.system(size: 12).monospacedDigit())
-                .frame(width: 44, alignment: .trailing)
+            Text(
+                value.wrappedValue,
+                format: .percent.precision(.fractionLength(0)).rounded(
+                    rule: .towardZero
+                )
+            )
+            .font(.system(size: 12).monospacedDigit())
+            .frame(width: 44, alignment: .trailing)
         }
     }
 
@@ -1439,7 +2154,7 @@ struct ContentView: View {
         switch kind {
         case .celShade: layer = .shade
         case .rimLight: layer = .highlight
-        case .fill: layer = .base
+        case .fill: break
         default: break
         }
     }
@@ -1460,6 +2175,7 @@ struct ContentView: View {
                 let lower = max(min(start, end) - 1, 0)
                 let upper = min(max(start, end) - 1, frames.count - 1)
                 guard lower <= upper else { return }
+                cancelFill()
                 for index in lower...upper {
                     frames[index].tagID = tagID
                 }
@@ -1525,6 +2241,7 @@ struct ContentView: View {
                         saveProject(explicit: true)
                     }
                     Button("Neues Projekt", systemImage: "plus.circle") {
+                        if autosaveTask != nil { saveProject(explicit: false) }
                         newProject()
                         showProjects = false
                     }
@@ -1538,6 +2255,9 @@ struct ContentView: View {
                     }
                     ForEach(projects) { project in
                         Button {
+                            if autosaveTask != nil {
+                                saveProject(explicit: false)
+                            }
                             loadProject(project)
                             showProjects = false
                         } label: {
@@ -1552,7 +2272,9 @@ struct ContentView: View {
                                 Spacer()
                                 if project.id == currentProjectID {
                                     Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(Color.purple)
+                                        .foregroundStyle(
+                                            MirrorShadeTheme.accent
+                                        )
                                 }
                             }
                         }
@@ -1561,6 +2283,8 @@ struct ContentView: View {
                         for index in offsets {
                             let project = projects[index]
                             if project.id == currentProjectID {
+                                autosaveTask?.cancel()
+                                autosaveTask = nil
                                 currentProjectID = nil
                                 lastSavedAt = nil
                             }
@@ -1585,22 +2309,36 @@ struct ContentView: View {
 
     private func scheduleAutosave() {
         autosaveTask?.cancel()
-        autosaveTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 800_000_000)
-            guard !Task.isCancelled else { return }
-            saveProject(explicit: false)
+        autosaveTask = Task {
+            do {
+                try await Task.sleep(for: .milliseconds(800))
+                guard let document = projectSnapshot(explicit: false) else {
+                    return
+                }
+                let id = currentProjectID
+                let data = try await document.encodedForAutosave()
+                try Task.checkCancellation()
+                guard id == currentProjectID else { return }
+                persist(data, document: document)
+                autosaveTask = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                if !Task.isCancelled { fillError = "Save failed." }
+            }
         }
     }
 
-    private func saveProject(explicit: Bool) {
-        // Leeres, nie gespeichertes Projekt nicht automatisch anlegen
+    private func projectSnapshot(explicit: Bool) -> ProjectDocument? {
         let hasContent =
             !syncedFrames.allSatisfy { $0.strokes.isEmpty }
             || referenceImageData != nil || frames.count > 1
-        guard explicit || currentProjectID != nil || hasContent else { return }
+        guard explicit || currentProjectID != nil || hasContent else {
+            return nil
+        }
 
         syncCurrentFrame()
-        let document = ProjectDocument(
+        return ProjectDocument(
             name: projectName,
             canvasWidth: canvasWidth,
             canvasHeight: canvasHeight,
@@ -1613,35 +2351,55 @@ struct ContentView: View {
             referenceOverDrawing: referenceOverDrawing,
             tags: tags,
             selectedTagID: selectedTagID,
-            referenceTransform: referenceTransform
+            referenceTransform: referenceTransform,
+            lockedLayers: locked
         )
-        guard let data = try? JSONEncoder().encode(document) else { return }
+    }
+
+    private func saveProject(explicit: Bool) {
+        autosaveTask?.cancel()
+        autosaveTask = nil
+        guard let document = projectSnapshot(explicit: explicit) else { return }
+        guard let data = try? JSONEncoder().encode(document) else {
+            fillError = "Save failed."
+            return
+        }
+        persist(data, document: document)
+    }
+
+    private func persist(_ data: Data, document: ProjectDocument) {
 
         if let currentProjectID,
             let existing = projects.first(where: { $0.id == currentProjectID })
         {
-            existing.name = projectName
+            existing.name = document.name
             existing.updatedAt = Date()
-            existing.canvasWidth = canvasWidth
-            existing.canvasHeight = canvasHeight
-            existing.frameCount = frames.count
+            existing.canvasWidth = document.canvasWidth
+            existing.canvasHeight = document.canvasHeight
+            existing.frameCount = document.frames.count
             existing.documentData = data
         } else {
             let project = DrawingProject(
-                name: projectName,
-                canvasWidth: canvasWidth,
-                canvasHeight: canvasHeight,
-                frameCount: frames.count,
+                name: document.name,
+                canvasWidth: document.canvasWidth,
+                canvasHeight: document.canvasHeight,
+                frameCount: document.frames.count,
                 documentData: data
             )
             modelContext.insert(project)
             currentProjectID = project.id
         }
-        try? modelContext.save()
-        lastSavedAt = Date()
+        do {
+            try modelContext.save()
+            lastSavedAt = Date()
+        } catch {
+            fillError = "Save failed."
+        }
     }
 
     private func loadProject(_ project: DrawingProject) {
+        cancelFill()
+        autosaveTask?.cancel()
         guard
             let document = try? JSONDecoder().decode(
                 ProjectDocument.self,
@@ -1649,6 +2407,9 @@ struct ContentView: View {
             )
         else { return }
         isPlaying = false
+        locked = document.lockedLayers ?? []
+        selectedFrames = []
+        fillTag = nil
         currentProjectID = project.id
         projectName = document.name
         canvasWidth = document.canvasWidth
@@ -1685,9 +2446,13 @@ struct ContentView: View {
     }
 
     private func newProject() {
+        cancelFill()
         isPlaying = false
         currentProjectID = nil
-        projectName = "Neues Projekt"
+        locked = []
+        selectedFrames = []
+        fillTag = nil
+        projectName = localizedName("Neues Projekt")
         frames = [AnimationFrame(name: "Frame 1")]
         currentFrameIndex = 0
         strokes = []
@@ -1740,10 +2505,10 @@ struct ContentView: View {
                 }
                 Section("Presets") {
                     presetButton("Sprite 512 × 512", 512, 512)
-                    presetButton("Charakter 1024 × 1536", 1024, 1536)
-                    presetButton("Quadrat 1024 × 1024", 1024, 1024)
+                    presetButton("Character 1024 × 1536", 1024, 1536)
+                    presetButton("Square 1024 × 1024", 1024, 1024)
                     presetButton("HD 1920 × 1080", 1920, 1080)
-                    presetButton("Groß 2048 × 2048", 2048, 2048)
+                    presetButton("Large 2048 × 2048", 2048, 2048)
                 }
                 Section("Animation") {
                     HStack {
@@ -1774,8 +2539,12 @@ struct ContentView: View {
                     HStack {
                         Text("Stabilisierung")
                         Slider(value: $stabilization, in: 0...0.9)
-                        Text(stabilization, format: .percent.precision(.fractionLength(0)).rounded(rule: .towardZero))
-                            .monospacedDigit().frame(width: 44)
+                        Text(
+                            stabilization,
+                            format: .percent.precision(.fractionLength(0))
+                                .rounded(rule: .towardZero)
+                        )
+                        .monospacedDigit().frame(width: 44)
                     }
                     Toggle("Druckstärke (Linienbreite)", isOn: $pressureEnabled)
                     Toggle(
@@ -1826,7 +2595,8 @@ struct ContentView: View {
 
     private func presetButton(_ title: String, _ w: Int, _ h: Int) -> some View
     {
-        Button(title) {
+        Button(LocalizedStringKey(title)) {
+            cancelFill()
             canvasWidth = w
             canvasHeight = h
             widthText = "\(w)"
@@ -1835,6 +2605,7 @@ struct ContentView: View {
     }
 
     private func applyCanvasSize() {
+        cancelFill()
         if let w = Int(widthText) { canvasWidth = min(max(w, 64), 8192) }
         if let h = Int(heightText) { canvasHeight = min(max(h, 64), 8192) }
         widthText = "\(canvasWidth)"
@@ -1846,7 +2617,9 @@ struct ContentView: View {
     private var layersSheet: some View {
         NavigationStack {
             List {
-                Section("\(side.rawValue) – aktive Ebene: \(layer.rawValue)") {
+                Section(
+                    "\(localizedName(side.rawValue)) – aktive Ebene: \(localizedName(layer.rawValue))"
+                ) {
                     ForEach(LayerKind.allCases) { kind in
                         HStack {
                             Button {
@@ -1858,7 +2631,7 @@ struct ContentView: View {
                                             ? "largecircle.fill.circle"
                                             : "circle"
                                     )
-                                    Text(kind.rawValue)
+                                    Text(LocalizedStringKey(kind.rawValue))
                                     Text(
                                         "(\(strokes.filter { $0.side == side && $0.layer == kind }.count))"
                                     )
@@ -1866,6 +2639,22 @@ struct ContentView: View {
                                 }
                             }
                             Spacer()
+                            Button {
+                                if !locked.insert(kind).inserted {
+                                    locked.remove(kind)
+                                }
+                            } label: {
+                                Image(
+                                    systemName: locked.contains(kind)
+                                        ? "lock.fill" : "lock.open"
+                                )
+                                .frame(width: 44, height: 44)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(
+                                locked.contains(kind)
+                                    ? "Unlock layer" : "Lock layer"
+                            )
                             Button {
                                 if visibleLayers.contains(kind) {
                                     visibleLayers.remove(kind)
@@ -1878,18 +2667,27 @@ struct ContentView: View {
                                         ? "eye" : "eye.slash"
                                 )
                             }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(
+                                visibleLayers.contains(kind)
+                                    ? "Hide layer" : "Show layer"
+                            )
                         }
                     }
                 }
                 Section("Vorder-/Rückseite") {
                     Button(
-                        "Skizze der \(side.other.rawValue) hierher kopieren (Vorlage)",
+                        "Skizze der \(localizedName(side.other.rawValue)) hierher kopieren (Vorlage)",
                         systemImage: "doc.on.doc"
-                    ) { copySketchFromOtherSide() }
+                    ) { copySketchFromOtherSide() }.disabled(
+                        locked.contains(.sketch)
+                    )
                     Button(
-                        "\(side.rawValue) horizontal spiegeln",
+                        "\(localizedName(side.rawValue)) horizontal spiegeln",
                         systemImage: "arrow.left.and.right"
-                    ) { flipCurrentSide() }
+                    ) { flipCurrentSide() }.disabled(
+                        locked.count == LayerKind.allCases.count
+                    )
                 }
                 Section {
                     Button(
@@ -1897,11 +2695,13 @@ struct ContentView: View {
                         systemImage: "trash",
                         role: .destructive
                     ) {
+                        guard !locked.contains(layer) else { return }
+                        cancelFill()
                         pushHistory()
                         strokes.removeAll {
                             $0.side == side && $0.layer == layer
                         }
-                    }
+                    }.disabled(locked.contains(layer))
                 }
             }
             .navigationTitle("Ebenen")
@@ -1915,6 +2715,8 @@ struct ContentView: View {
     }
 
     private func copySketchFromOtherSide() {
+        guard !locked.contains(.sketch) else { return }
+        cancelFill()
         pushHistory()
         let copies =
             strokes
@@ -1931,7 +2733,15 @@ struct ContentView: View {
 
     private func flipCurrentSide() {
         pushHistory()
-        for i in strokes.indices where strokes[i].side == side {
+        cancelFill()
+        for i in strokes.indices
+        where strokes[i].side == side && !locked.contains(strokes[i].layer) {
+            if strokes[i].fillPNG != nil {
+                if let shift = strokes[i].rasterOffset {
+                    strokes[i].rasterOffset = CGSize(width: -shift.width, height: shift.height)
+                }
+                strokes[i].flipped = !(strokes[i].flipped ?? false)
+            }
             strokes[i].points = strokes[i].points.map {
                 CGPoint(x: 1 - $0.x, y: $0.y)
             }
@@ -1940,22 +2750,38 @@ struct ContentView: View {
 
     // MARK: Undo / Redo
 
-    private func pushHistory() {
-        undoStack.append(strokes)
+    private func snapshot(_ indices: [Int]) -> [Int: [Stroke]] {
+        Dictionary(
+            uniqueKeysWithValues: indices.map {
+                ($0, $0 == currentFrameIndex ? strokes : frames[$0].strokes)
+            }
+        )
+    }
+
+    private func pushHistory(indices: [Int]? = nil) {
+        undoStack.append(snapshot(indices ?? [currentFrameIndex]))
         if undoStack.count > 60 { undoStack.removeFirst() }
         redoStack.removeAll()
     }
 
+    private func restore(_ changes: [Int: [Stroke]]) {
+        cancelFill()
+        isPlaying = false
+        syncCurrentFrame()
+        for (index, value) in changes { frames[index].strokes = value }
+        strokes = frames[currentFrameIndex].strokes
+    }
+
     private func undo() {
         guard let previous = undoStack.popLast() else { return }
-        redoStack.append(strokes)
-        strokes = previous
+        redoStack.append(snapshot(Array(previous.keys)))
+        restore(previous)
     }
 
     private func redo() {
         guard let next = redoStack.popLast() else { return }
-        undoStack.append(strokes)
-        strokes = next
+        undoStack.append(snapshot(Array(next.keys)))
+        restore(next)
     }
 
     // MARK: Export
@@ -2012,8 +2838,7 @@ struct ContentView: View {
             showExportError = true
             return
         }
-        shareItems = urls
-        showShare = true
+        shareRequest = ShareRequest(urls: urls)
     }
 
     private func exportImage(format: ExportFormat, sides: [CanvasSide]) {
@@ -2211,7 +3036,7 @@ struct TagManagerSheet: View {
                                     .font(.system(size: 12, weight: .semibold))
                                     .padding(.horizontal, 10).frame(height: 28)
                                     .background(
-                                        Color.white.opacity(0.10),
+                                        MirrorShadeTheme.button,
                                         in: Capsule()
                                     )
                                     .disabled(tags.contains { $0.name == name })
@@ -2388,7 +3213,11 @@ struct ReferenceSheet: View {
                         HStack {
                             Text("Deckkraft")
                             Slider(value: $opacity, in: 0.05...1)
-                            Text(opacity, format: .percent.precision(.fractionLength(0)).rounded(rule: .towardZero)).monospacedDigit()
+                            Text(
+                                opacity,
+                                format: .percent.precision(.fractionLength(0))
+                                    .rounded(rule: .towardZero)
+                            ).monospacedDigit()
                         }
                         Toggle(
                             "Über der Zeichnung anzeigen",

@@ -24,6 +24,7 @@ enum TouchPhase {
 
 struct PencilTouch {
     var phase: TouchPhase
+    var windowLocation: CGPoint
     var location: CGPoint  // in Canvas-Koordinaten (View-Größe)
     var pressure: Double  // 0...1, Finger = 0.65 (konstant)
     var altitude: Double  // 0 = flach, 1 = senkrecht
@@ -109,6 +110,7 @@ final class DrawingTouchView: UIView, UIPencilInteractionDelegate {
         let altitude = isPencil ? Double(touch.altitudeAngle) / (.pi / 2) : 1
         return PencilTouch(
             phase: phase,
+            windowLocation: touch.location(in: nil),
             location: touch.location(in: self),
             pressure: min(max(pressure, 0), 1),
             altitude: min(max(altitude, 0), 1),
