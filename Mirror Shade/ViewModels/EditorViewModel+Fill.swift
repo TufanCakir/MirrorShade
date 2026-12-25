@@ -22,12 +22,21 @@ extension EditorViewModel {
     }
 
     func commitFill(_ changes: [Int: [Stroke]]) {
-        guard !changes.isEmpty, !locked.contains(layer),
-            visibleLayers.contains(layer)
+        guard !changes.isEmpty,
+              !locked.contains(layer),
+              visibleLayers.contains(layer)
         else { return }
+
         pushHistory(indices: Array(changes.keys))
-        for (index, value) in changes { frames[index].strokes = value }
-        if let updated = changes[currentFrameIndex] { strokes = updated }
+
+        for (index, value) in changes {
+            frames[index].strokes = value
+        }
+
+        if let updated = changes[currentFrameIndex] {
+            strokes = updated
+        }
+
         cancelFill()
     }
 
@@ -187,7 +196,7 @@ extension EditorViewModel {
                 if hypot(last.x - point.x, last.y - point.y) > 0.0005 {
                     draft.append(point)
                 }
-            } else if fill.mode == .gradient {
+            } else if fill.mode == .gradient || fill.mode == .reshape {
                 draft = [first, point]
             } else {
                 draft = [point]

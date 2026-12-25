@@ -1,108 +1,172 @@
 import SwiftUI
 
 struct SideToolbar: View {
-    let model: EditorViewModel
-    @Environment(\.horizontalSizeClass) private var sizeClass
 
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(CanvasSide.allCases) { item in
-                    Button {
-                        model.side = item
-                    } label: {
-                        Text(LocalizedStringKey(item.rawValue))
-                            .font(.subheadline.bold()).fixedSize()
-                            .padding(.horizontal, 8).frame(minHeight: 44)
-                            .background(
-                                model.side == item
-                                    ? MirrorShadeTheme.highlight
-                                    : MirrorShadeTheme.button,
-                                in: Capsule()
-                            )
-                            .foregroundStyle(
-                                model.side == item
-                                    ? MirrorShadeTheme.background
-                                    : MirrorShadeTheme.text
-                            )
-                    }
-                    .accessibilityHint("Seite")
-                    .accessibilityAddTraits(
-                        model.side == item ? .isSelected : []
-                    )
-                }
-                toggleChip(
-                    icon: "rectangle.split.2x1",
-                    label: "Spiegel",
-                    isOn: model.mirrorMode
-                ) {
-                    model.mirrorMode.toggle()
-                }
-                toggleChip(icon: "eye", label: "Ghost", isOn: model.onionSkin) {
-                    model.onionSkin.toggle()
-                }
-                Spacer()
-                Menu {
-                    ForEach(LayerKind.allCases) { kind in
-                        Button {
-                            model.layer = kind
-                        } label: {
-                            Label(
-                                LocalizedStringKey(kind.rawValue),
-                                systemImage: model.layer == kind
-                                    ? "checkmark" : "square.stack.3d.up"
-                            )
-                        }
-                    }
-                    Divider()
-                    Button(
-                        "Ebenen verwalten …",
-                        systemImage: "square.3.layers.3d"
-                    ) { model.showLayers = true }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(
-                            systemName: model.locked.contains(model.layer)
-                                ? "lock.fill" : "square.stack.3d.up"
-                        )
-                        if sizeClass != .compact {
-                            Text(LocalizedStringKey(model.layer.rawValue))
-                        }
-                    }
-                    .font(.subheadline.bold())
-                    .padding(.horizontal, 6).frame(minWidth: 44, minHeight: 44)
-                    .accessibilityLabel(
-                        Text(LocalizedStringKey(model.layer.rawValue))
-                    )
-                    .background(
-                        MirrorShadeTheme.accent.opacity(0.35),
-                        in: Capsule()
-                    )
-                }
-            }
-        }
-        .animation(.easeInOut(duration: 0.18), value: model.side)
+    @Bindable var model: EditorViewModel
+
+    @Environment(\.horizontalSizeClass)
+    private var sizeClass
+
+    private var compact: Bool {
+        sizeClass == .compact
     }
 
-    private func toggleChip(
+    private var isLocked: Bool {
+        model.locked.contains(model.layer)
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            sidePicker
+
+            toggleButton(
+                "Mirror",
+                icon: "rectangle.split.2x1",
+                isOn: $model.mirrorMode
+            )
+
+            toggleButton(
+                "Ghost",
+                icon: model.onionSkin ? "eye.fill" : "eye.slash",
+                isOn: $model.onionSkin
+            )
+
+            Spacer(minLength: 0)
+
+            layerMenu
+        }
+        .padding(4)
+        .background(
+            MirrorShadeTheme.panel,
+            in: RoundedRectangle(cornerRadius: 14)
+        )
+        .buttonStyle(.plain)
+        .animation(.snappy(duration: 0.18), value: model.side)
+    }
+
+    // MARK: - Canvas Side
+
+    private var sidePicker: some View {
+        Picker("Side", selection: $model.side) {
+            ForEach(CanvasSide.allCases) { side in
+                Text(LocalizedStringKey(side.rawValue))
+                    .tag(side)
+            }
+        }
+        .pickerStyle(.segmented)
+        .frame(maxWidth: compact ? 180 : 240)
+        .layoutPriority(1)
+    }
+
+    // MARK: - Layer Menu
+
+    private var layerMenu: some View {
+        Menu {
+            Picker("Layer", selection: $model.layer) {
+                ForEach(LayerKind.allCases) { layer in
+                    Label(
+                        LocalizedStringKey(layer.rawValue),
+                        systemImage: layerIcon(layer)
+                    )
+                    .tag(layer)
+                }
+            }
+
+            Divider()
+
+            Button(
+                "Manage layers…",
+                systemImage: "square.3.layers.3d"
+            ) {
+                model.showLayers = true
+            }
+
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: layerIcon(model.layer))
+
+                if !compact {
+                    Text(LocalizedStringKey(model.layer.rawValue))
+                        .lineLimit(1)
+                }
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+            }
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(
+                isLocked
+                    ? Color.orange
+                    : MirrorShadeTheme.highlight
+            )
+            .padding(.horizontal, 9)
+            .frame(minHeight: 34)
+            .background(
+                MirrorShadeTheme.accent.opacity(0.20),
+                in: RoundedRectangle(cornerRadius: 10)
+            )
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Layers")
+        .accessibilityValue(
+            Text(LocalizedStringKey(model.layer.rawValue))
+        )
+        .help("Manage layers")
+    }
+
+    private func layerIcon(_ layer: LayerKind) -> String {
+        if model.locked.contains(layer) {
+            return "lock.fill"
+        }
+
+        if !model.visibleLayers.contains(layer) {
+            return "eye.slash"
+        }
+
+        return "square.stack.3d.up"
+    }
+
+    // MARK: - Toggle Button
+
+    private func toggleButton(
+        _ title: LocalizedStringKey,
         icon: String,
-        label: String,
-        isOn: Bool,
-        action: @escaping () -> Void
+        isOn: Binding<Bool>
     ) -> some View {
-        Button(action: action) {
+        Button {
+            withAnimation(.snappy(duration: 0.18)) {
+                isOn.wrappedValue.toggle()
+            }
+        } label: {
             HStack(spacing: 5) {
                 Image(systemName: icon)
-                if sizeClass != .compact { Text(LocalizedStringKey(label)) }
+                    .contentTransition(.symbolEffect(.replace))
+
+                if !compact {
+                    Text(title)
+                        .lineLimit(1)
+                }
             }
-            .font(.subheadline.bold())
-            .padding(.horizontal, 6).frame(minWidth: 44, minHeight: 44)
-            .accessibilityLabel(Text(LocalizedStringKey(label)))
-            .accessibilityAddTraits(isOn ? .isSelected : [])
-            .background(
-                isOn ? MirrorShadeTheme.accent : MirrorShadeTheme.button,
-                in: Capsule()
+            .font(.system(size: 14, weight: .semibold))
+            .padding(.horizontal, 9)
+            .frame(minWidth: 36, minHeight: 34)
+            .foregroundStyle(
+                isOn.wrappedValue
+                    ? MirrorShadeTheme.background
+                    : MirrorShadeTheme.text
             )
+            .background(
+                isOn.wrappedValue
+                    ? MirrorShadeTheme.highlight
+                    : MirrorShadeTheme.button,
+                in: RoundedRectangle(cornerRadius: 10)
+            )
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel(Text(title))
+        .accessibilityAddTraits(
+            isOn.wrappedValue ? .isSelected : []
+        )
+        .help(Text(title))
     }
 }

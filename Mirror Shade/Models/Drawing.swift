@@ -1,30 +1,63 @@
 import Foundation
 
-nonisolated enum CanvasSide: String, CaseIterable, Identifiable, Codable {
-    case front = "Vorderseite"
-    case back = "Rückseite"
+// Older documents used localized display names as serialized identifiers.
+private nonisolated enum LegacyDrawingValues {
+    static let names: [String: String] = {
+        guard let url = Bundle.main.url(forResource: "LegacyDrawingValues", withExtension: "json"),
+            let data = try? Data(contentsOf: url),
+            let names = try? JSONDecoder().decode([String: String].self, from: data)
+        else { return [:] }
+        return names
+    }()
+}
+
+nonisolated protocol DrawingIdentifier: RawRepresentable, Codable where RawValue == String {}
+
+nonisolated extension DrawingIdentifier {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let key = try container.decode(String.self)
+        guard let value = Self(rawValue: key) ?? LegacyDrawingValues.names[key].flatMap(Self.init(rawValue:)) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown drawing identifier: \(key)")
+        }
+        self = value
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+nonisolated enum CanvasSide: String, CaseIterable, Identifiable, DrawingIdentifier {
+    case front = "Front"
+    case back = "Back"
     var id: String { rawValue }
     var other: CanvasSide { self == .front ? .back : .front }
     var fileSuffix: String { self == .front ? "front" : "back" }
 }
 
-nonisolated enum LayerKind: String, CaseIterable, Identifiable, Codable {
-    case sketch = "Skizze"
-    case base = "Basis"
-    case shade = "Schatten"
-    case highlight = "Licht"
+nonisolated enum LayerKind: String, CaseIterable,
+    Identifiable, DrawingIdentifier {
+
+    case image = "Image layer"
+    case sketch = "Sketch"
+    case base = "Base"
+    case shade = "Shadow"
+    case highlight = "Highlight"
+
     var id: String { rawValue }
 }
 
-nonisolated enum BrushKind: String, CaseIterable, Identifiable, Codable {
+nonisolated enum BrushKind: String, CaseIterable, Identifiable, DrawingIdentifier {
     case ink = "Ink"
     case marker = "Marker"
-    case pencil = "Bleistift"
+    case pencil = "Pencil"
     case airbrush = "Airbrush"
-    case celShade = "Cel-Schatten"
-    case rimLight = "Rim-Light"
-    case fill = "Füllen"
-    case eraser = "Radierer"
+    case celShade = "Cel shading"
+    case rimLight = "Rim light"
+    case fill = "Fill"
+    case eraser = "Eraser"
     var id: String { rawValue }
 }
 

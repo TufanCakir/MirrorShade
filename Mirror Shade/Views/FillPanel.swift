@@ -13,142 +13,195 @@ struct FillPanel: View {
     @Environment(\.dismiss) private var dismiss
     private var mode: FillMode { settings.mode }
 
+    @State private var advanced = false
+
     var body: some View {
-        VStack {
+        VStack(spacing: 6) {
             HStack {
+                Button("Reset", action: reset)
+                Spacer()
                 Text("Fill tools").font(.headline)
                 Spacer()
-                Button("Reset", action: reset)
-                Button("Fertig") { dismiss() }.bold()
+                Button("Done") { dismiss() }.bold()
             }
-            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100))]) {
-                    ForEach(FillMode.allCases, id: \.self) { item in
-                        Button {
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                settings.mode = item
-                            }
-                        } label: {
-                            VStack {
-                                Image(systemName: item.symbol).font(.title3)
-                                Text(LocalizedStringKey(item.rawValue)).font(
-                                    .caption.bold()
-                                )
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 68)
-                            .padding(.vertical, 4)
-                            .foregroundStyle(
-                                mode == item
-                                    ? MirrorShadeTheme.background
-                                    : MirrorShadeTheme.text
-                            )
-                            .background(
-                                mode == item
-                                    ? MirrorShadeTheme.highlight
-                                    : MirrorShadeTheme.button,
-                                in: RoundedRectangle(cornerRadius: 12)
-                            )
-                        }
-                        .accessibilityAddTraits(mode == item ? .isSelected : [])
-                    }
-                }
-                VStack(alignment: .leading, spacing: 14) {
-                    if mode == .replace { frameControls }
-                    if mode.samples && mode != .gradient {
-                        Text("Tap a region to fill it.")
-                    }
-                    if mode.path && mode != .polygon {
-                        Text("Trace an area to close and fill it.")
-                    }
-                    if mode == .gradient {
-                        Text("Drag from the start to the end of the gradient.")
-                    }
-                    if mode == .polygon {
-                        Text(
-                            "Tap to add points. Drag a point to move it. Tap the first point to close."
-                        )
-                    }
-                    if mode.lighting {
-                        Text(
-                            "Tap to light the painted silhouette. The angle points toward the light."
-                        )
-                    }
-                    if mode == .erase || settings.alphaLock || mode == .replace
-                    {
-                        Text(
-                            "Applying rasterizes the active layer on this side. Undo restores the original strokes."
-                        )
-                        .foregroundStyle(MirrorShadeTheme.muted)
-                    }
-                    slider("Deckkraft", $settings.opacity)
-                    if mode.samples || mode == .replace {
-                        slider("Tolerance", $settings.tolerance)
-                    }
-                    if mode.samples {
-                        Toggle("Contiguous", isOn: $settings.contiguous)
-                        if settings.contiguous {
-                            slider("Close gaps", $settings.gap, 0...20)
-                        }
-                    }
-                    if mode.samples || mode.lighting {
-                        Toggle("Sample visible layers", isOn: $settings.visible)
-                    }
-                    styleControls
-                    if mode != .erase {
-                        Toggle("Protect transparency", isOn: $settings.lock)
-                    }
-                    if mode.path {
-                        Toggle("Even-odd fill", isOn: $settings.evenOdd)
-                    }
-                    if mode == .mirror || (mirror && mode != .replace) {
-                        Toggle("Flip vertically", isOn: $settings.vertical)
-                    }
-                    if !mode.lighting && mode != .replace {
-                        slider(
-                            "Expand / shrink",
-                            $settings.edgeExpansion,
-                            -32...32
-                        )
-                        if mode != .dither {
-                            Toggle("Pixel art", isOn: $settings.pixel)
-                        }
-                        if !settings.crisp {
-                            Toggle("Antialias", isOn: $settings.smooth)
-                            if mode == .bucket {
-                                Toggle(
-                                    "Soft bucket edges",
-                                    isOn: $settings.softBucket
-                                )
-                                if settings.softBucket {
-                                    slider(
-                                        "Feather",
-                                        $settings.edgeFeather,
-                                        1...32
-                                    )
+                VStack(spacing: 10) {
+                    modeGrid
+                    VStack(alignment: .leading, spacing: 8) {
+                        Group { hints }
+                            .font(.caption)
+                        if mode == .replace { frameControls }
+                        if mode != .reshape {
+                            basicControls
+                            styleControls
+                            DisclosureGroup("Advanced", isExpanded: $advanced) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    advancedControls
                                 }
-                            } else {
-                                slider("Feather", $settings.edgeFeather, 0...32)
+                                .padding(.top, 6)
                             }
                         }
+                        if mode != .replace {
+                            Toggle("Live preview", isOn: $settings.live)
+                        }
                     }
-                    if mode != .replace {
-                        Toggle("Live preview", isOn: $settings.live)
-                    }
+                    .font(.subheadline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(
+                        MirrorShadeTheme.panel,
+                        in: RoundedRectangle(cornerRadius: 14)
+                    )
                 }
-                .font(.subheadline)
-                .padding()
-                .background(
-                    MirrorShadeTheme.panel,
-                    in: RoundedRectangle(cornerRadius: 16)
-                )
             }
         }
-        .padding()
+        .padding(.horizontal, 12)
         .foregroundStyle(MirrorShadeTheme.text)
         .background(MirrorShadeTheme.background)
         .tint(MirrorShadeTheme.highlight)
         .sensoryFeedback(.selection, trigger: mode)
+    }
+
+    private var modeGrid: some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 94), spacing: 6)],
+            spacing: 6
+        ) {
+            ForEach(FillMode.allCases, id: \.self) { item in
+                let selected = item == mode
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        settings.mode = item
+                    }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: item.symbol).font(.body)
+                        (item == .reshape
+                            ? Text("Reshape contour")
+                            : Text(LocalizedStringKey(item.rawValue)))
+                            .font(.caption.weight(.medium))
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(4)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .foregroundStyle(
+                        selected
+                            ? MirrorShadeTheme.background
+                            : MirrorShadeTheme.text
+                    )
+                    .background(
+                        selected
+                            ? MirrorShadeTheme.highlight
+                            : MirrorShadeTheme.button,
+                        in: RoundedRectangle(cornerRadius: 10)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
+    @ViewBuilder private var hints: some View {
+        if mode.samples && mode != .gradient {
+            Text("Tap a region to fill it.")
+        }
+        if mode.path && mode != .polygon {
+            Text("Trace an area to close and fill it.")
+        }
+        if mode == .gradient {
+            Text("Drag from the start to the end of the gradient.")
+        }
+        if mode == .polygon {
+            Text(
+                "Tap to add points. Drag a point to move it. Tap the first point to close."
+            )
+        }
+        if mode.lighting {
+            Text(
+                "Tap to light the painted silhouette. The angle points toward the light."
+            )
+        }
+        if mode == .erase || mode == .reshape || settings.alphaLock
+            || mode == .replace
+        {
+            Text(
+                "Applying rasterizes the active layer on this side. Undo restores the original strokes."
+            )
+            .foregroundStyle(MirrorShadeTheme.muted)
+        }
+        if mode == .reshape {
+            Text(
+                "Drag the edge inward or outward. The outline and fill move together on the active layer."
+            )
+        }
+    }
+
+    @ViewBuilder private var basicControls: some View {
+        slider("Opacity", $settings.opacity)
+        if mode.samples || mode == .replace {
+            slider("Tolerance", $settings.tolerance)
+        }
+        if mode.samples {
+            Toggle("Contiguous", isOn: $settings.contiguous)
+            if settings.contiguous {
+                slider("Close gaps", $settings.gap, 0...20)
+            }
+        }
+        if mode.samples || mode.lighting {
+            Toggle(
+                "Sample visible layers",
+                isOn: $settings.visible
+            )
+        }
+    }
+
+    @ViewBuilder private var advancedControls: some View {
+        if mode != .erase {
+            Toggle("Protect transparency", isOn: $settings.lock)
+        }
+        if mode.path {
+            Toggle("Even-odd fill", isOn: $settings.evenOdd)
+        }
+        if mode == .mirror || (mirror && mode != .replace) {
+            Toggle("Flip vertically", isOn: $settings.vertical)
+        }
+        if !mode.lighting && mode != .replace {
+            slider(
+                "Expand / shrink",
+                $settings.edgeExpansion,
+                -32...32
+            )
+            if mode != .dither {
+                Toggle("Pixel art", isOn: $settings.pixel)
+            }
+            if !settings.crisp {
+                Toggle("Antialias", isOn: $settings.smooth)
+                if mode == .bucket {
+                    Toggle(
+                        "Soft bucket edges",
+                        isOn: $settings.softBucket
+                    )
+                    if settings.softBucket {
+                        slider(
+                            "Feather",
+                            $settings.edgeFeather,
+                            1...32
+                        )
+                    }
+                } else {
+                    slider(
+                        "Feather",
+                        $settings.edgeFeather,
+                        0...32
+                    )
+                }
+            }
+        }
     }
 
     @ViewBuilder private var frameControls: some View {
@@ -177,12 +230,11 @@ struct FillPanel: View {
             }
         } else if settings.scope == .category {
             Picker("Animation category", selection: $category) {
-                Text("Bitte wählen").tag(nil as UUID?)
+                Text("Select").tag(nil as UUID?)
                 ForEach(tags) { Text($0.name).tag(Optional($0.id)) }
             }
         }
     }
-
     @ViewBuilder private var styleControls: some View {
         if mode == .gradient {
             choice(
@@ -233,14 +285,12 @@ struct FillPanel: View {
             slider("Levels", $settings.levels, 2...12)
         }
     }
-
     private func binding(_ value: Binding<RGBA>) -> Binding<Color> {
         Binding(
             get: { value.wrappedValue.color },
             set: { value.wrappedValue = RGBA($0) }
         )
     }
-
     private func choice(
         _ title: LocalizedStringKey,
         _ items: [LocalizedStringKey],
@@ -256,24 +306,33 @@ struct FillPanel: View {
         _ value: Binding<Double>,
         _ range: ClosedRange<Double> = 0...1
     ) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(label)
-                Spacer()
-                if range.upperBound <= 1 {
-                    Text(
-                        value.wrappedValue,
-                        format: .percent.precision(.fractionLength(0))
-                    )
-                } else {
-                    Text(Int(value.wrappedValue), format: .number)
-                }
+        let percent = range.upperBound <= 1
+        let formatted =
+            percent
+            ? value.wrappedValue.formatted(
+                .percent.precision(.fractionLength(0))
+            )
+            : Int(value.wrappedValue).formatted()
+        let control = Slider(value: value, in: range, step: percent ? 0.01 : 1)
+            .accessibilityLabel(Text(label))
+            .accessibilityValue(Text(verbatim: formatted))
+        let number = Text(verbatim: formatted).monospacedDigit()
+            .foregroundStyle(.secondary)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Text(label).fixedSize()
+                control.frame(minWidth: 105)
+                number.fixedSize().frame(minWidth: 44, alignment: .trailing)
             }
-            Slider(
-                value: value,
-                in: range,
-                step: range.upperBound <= 1 ? 0.01 : 1
-            ) { Text(label) }
+            VStack(spacing: 0) {
+                HStack {
+                    Text(label)
+                    Spacer()
+                    number
+                }
+                control
+            }
         }
     }
 }

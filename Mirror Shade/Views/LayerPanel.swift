@@ -1,96 +1,303 @@
 import SwiftUI
 
 struct LayerPanel: View {
-    let model: EditorViewModel
+
+    @Bindable var model: EditorViewModel
+
+    @State private var showClearAlert = false
+
+    private var activeLayerName: String {
+        model.localizedName(model.layer.rawValue)
+    }
+
+    private var allLocked: Bool {
+        LayerKind.allCases.allSatisfy {
+            model.locked.contains($0)
+        }
+    }
+
+    private var strokeCounts: [LayerKind: Int] {
+        let side = model.side
+
+        return model.strokes.reduce(into: [:]) { counts, stroke in
+            guard stroke.side == side else { return }
+            counts[stroke.layer, default: 0] += 1
+        }
+    }
 
     var body: some View {
+        let counts = strokeCounts
+
         NavigationStack {
             List {
-                Section(
-                    "\(model.localizedName(model.side.rawValue)) – aktive Ebene: \(model.localizedName(model.layer.rawValue))"
-                ) {
-                    ForEach(LayerKind.allCases) { kind in
-                        HStack {
-                            Button {
-                                model.layer = kind
-                            } label: {
-                                HStack {
-                                    Image(
-                                        systemName: model.layer == kind
-                                            ? "largecircle.fill.circle"
-                                            : "circle"
-                                    )
-                                    Text(LocalizedStringKey(kind.rawValue))
-                                    Text(
-                                        "(\(model.strokes.filter { $0.side == model.side && $0.layer == kind }.count))"
-                                    )
-                                    .foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            Button {
-                                model.toggleLock(kind)
-                            } label: {
-                                Image(
-                                    systemName: model.locked.contains(kind)
-                                        ? "lock.fill" : "lock.open"
-                                )
-                                .frame(width: 44, height: 44)
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel(
-                                model.locked.contains(kind)
-                                    ? "Unlock layer" : "Lock layer"
-                            )
-                            Button {
-                                model.toggleVisibility(kind)
-                            } label: {
-                                Image(
-                                    systemName: model.visibleLayers.contains(
-                                        kind
-                                    )
-                                        ? "eye" : "eye.slash"
-                                )
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel(
-                                model.visibleLayers.contains(kind)
-                                    ? "Hide layer" : "Show layer"
-                            )
-                        }
-                    }
-                }
-                Section("Vorder-/Rückseite") {
-                    Button(
-                        "Skizze der \(model.localizedName(model.side.other.rawValue)) hierher kopieren (Vorlage)",
-                        systemImage: "doc.on.doc"
-                    ) { model.copySketchFromOtherSide() }.disabled(
-                        model.locked.contains(.sketch)
-                    )
-                    Button(
-                        "\(model.localizedName(model.side.rawValue)) horizontal spiegeln",
-                        systemImage: "arrow.left.and.right"
-                    ) { model.flipCurrentSide() }.disabled(
-                        model.locked.count == LayerKind.allCases.count
-                    )
-                }
-                Section {
-                    Button(
-                        "Aktive Ebene leeren",
-                        systemImage: "trash",
-                        role: .destructive
-                    ) {
-                        model.clearLayer()
-                    }.disabled(model.locked.contains(model.layer))
-                }
+                sidePicker
+                layersSection(counts)
+                actionSection
+                clearSection(counts)
             }
-            .navigationTitle("Ebenen")
+            .navigationTitle("Layers")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig") { model.showLayers = false }
+                    Button("Done") {
+                        model.showLayers = false
+                    }
                 }
+            }
+            .alert(
+                "Clear layer?",
+                isPresented: $showClearAlert
+            ) {
+                Button("Clear", role: .destructive) {
+                    model.clearLayer()
+                }
+
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Clear all content from \(activeLayerName)?")
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    // MARK: - Canvas Side
+
+    private var sidePicker: some View {
+        Section {
+            Picker("Side", selection: $model.side) {
+                ForEach(CanvasSide.allCases) { side in
+                    Text(LocalizedStringKey(side.rawValue))
+                        .tag(side)
+                }
+            }
+            .pickerStyle(.segmented)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+        }
+    }
+
+    // MARK: - Layers
+
+    private func layersSection(
+        _ counts: [LayerKind: Int]
+    ) -> some View {
+        Section {
+            ForEach(LayerKind.allCases) { layer in
+                layerRow(
+                    layer,
+                    count: counts[layer, default: 0]
+                )
+            }
+        } header: {
+            HStack {
+                Text("Layers")
+
+                Spacer()
+
+                Text("\(counts.values.reduce(0, +)) strokes")
+                    .monospacedDigit()
+            }
+        }
+    }
+
+    private func layerRow(
+        _ layer: LayerKind,
+        count: Int
+    ) -> some View {
+        let selected = model.layer == layer
+        let locked = model.locked.contains(layer)
+        let visible = model.visibleLayers.contains(layer)
+
+        return HStack(spacing: 4) {
+            Button {
+                withAnimation(.snappy(duration: 0.18)) {
+                    model.layer = layer
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    layerIcon(layer, selected: selected)
+
+                    Text(LocalizedStringKey(layer.rawValue))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(
+                            selected
+                                ? MirrorShadeTheme.highlight
+                                : MirrorShadeTheme.text
+                        )
+                        .lineLimit(1)
+
+                    Text("\(count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .font(.caption.bold())
+                            .foregroundStyle(
+                                MirrorShadeTheme.highlight
+                            )
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .opacity(visible ? 1 : 0.5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(
+                selected ? .isSelected : []
+            )
+
+            iconButton(
+                locked ? "lock.fill" : "lock.open",
+                title: locked ? "Unlock layer" : "Lock layer",
+                color: locked ? .orange : .secondary
+            ) {
+                model.toggleLock(layer)
+            }
+
+            iconButton(
+                visible ? "eye.fill" : "eye.slash",
+                title: visible ? "Hide layer" : "Show layer",
+                color: visible ? .primary : .secondary
+            ) {
+                model.toggleVisibility(layer)
+            }
+        }
+        .listRowInsets(
+            EdgeInsets(
+                top: 3,
+                leading: 12,
+                bottom: 3,
+                trailing: 6
+            )
+        )
+        .listRowBackground(
+            selected
+                ? MirrorShadeTheme.accent.opacity(0.18)
+                : MirrorShadeTheme.panel
+        )
+    }
+
+    // MARK: - Layer Icon
+
+    private func layerIcon(
+        _ layer: LayerKind,
+        selected: Bool
+    ) -> some View {
+        Image(systemName: symbol(for: layer))
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(
+                selected
+                    ? MirrorShadeTheme.highlight
+                    : MirrorShadeTheme.text
+            )
+            .frame(width: 34, height: 34)
+            .background(
+                selected
+                    ? MirrorShadeTheme.accent.opacity(0.25)
+                    : MirrorShadeTheme.button,
+                in: RoundedRectangle(cornerRadius: 9)
+            )
+            .accessibilityHidden(true)
+    }
+
+    private func symbol(for layer: LayerKind) -> String {
+        switch layer {
+        case .image:
+            "photo"
+        case .sketch:
+            "pencil"
+        case .base:
+            "paintpalette.fill"
+        case .shade:
+            "moon.fill"
+        case .highlight:
+            "sun.max.fill"
+        }
+    }
+
+    // MARK: - Actions
+
+    private var actionSection: some View {
+        Section {
+            HStack(spacing: 10) {
+                Button {
+                    model.copySketchFromOtherSide()
+                } label: {
+                    Label(
+                        "Copy sketch",
+                        systemImage: "doc.on.doc"
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                .disabled(model.locked.contains(.sketch))
+                .accessibilityHint(
+                    "Copy the sketch from the opposite side."
+                )
+
+                Button {
+                    model.flipCurrentSide()
+                } label: {
+                    Label(
+                        "Flip side",
+                        systemImage: "arrow.left.and.right"
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                .disabled(allLocked)
+                .accessibilityHint(
+                    "Flip the current side horizontally."
+                )
+            }
+            .font(.subheadline.weight(.medium))
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+        }
+    }
+
+    // MARK: - Clear Layer
+
+    private func clearSection(
+        _ counts: [LayerKind: Int]
+    ) -> some View {
+        Section {
+            Button(role: .destructive) {
+                showClearAlert = true
+            } label: {
+                Label(
+                    "Clear \(activeLayerName)",
+                    systemImage: "trash"
+                )
+                .frame(maxWidth: .infinity)
+            }
+            .disabled(
+                model.locked.contains(model.layer)
+                    || counts[model.layer, default: 0] == 0
+            )
+        }
+    }
+
+    // MARK: - Components
+
+    private func iconButton(
+        _ icon: String,
+        title: LocalizedStringKey,
+        color: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(color)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(Text(title))
+        .help(Text(title))
     }
 }

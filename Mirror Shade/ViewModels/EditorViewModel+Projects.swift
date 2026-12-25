@@ -187,7 +187,7 @@ extension EditorViewModel {
         locked = []
         selectedFrames = []
         fillTag = nil
-        projectName = localizedName("Neues Projekt")
+        projectName = localizedName("New project")
         frames = [AnimationFrame(name: "Frame 1")]
         currentFrameIndex = 0
         strokes = []

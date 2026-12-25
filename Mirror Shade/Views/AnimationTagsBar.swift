@@ -4,64 +4,64 @@ struct AnimationTagsBar: View {
     let model: EditorViewModel
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                tagChip(
-                    name: model.localizedName("All frames"),
-                    color: .white,
-                    count: model.syncedFrames.count,
-                    selected: model.selectedTagID == nil
-                ) {
-                    model.selectAllFrames()
-                }
-                ForEach(model.tags) { tag in
-                    tagChip(
-                        name: tag.name,
-                        color: tag.color,
-                        count: model.frameCount(for: tag),
-                        selected: model.selectedTagID == tag.id
-                    ) {
-                        model.selectTag(tag)
+        HStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    chip(nil, count: model.frames.count)
+                    ForEach(model.tags) { tag in
+                        chip(tag, count: model.frameCount(for: tag))
                     }
                 }
-                Button {
-                    model.showTagManager = true
-                } label: {
-                    Label("Tags", systemImage: "tag.fill")
-                        .font(.system(size: 11, weight: .bold))
-                        .padding(.horizontal, 9).frame(minHeight: 34)
-                        .background(MirrorShadeTheme.button, in: Capsule())
-                }
             }
-            .padding(.horizontal, 2)
+            .frame(maxWidth: .infinity)
+
+            Button {
+                model.showTagManager = true
+            } label: {
+                Label("Tags", systemImage: "tag.fill")
+                    .labelStyle(.iconOnly)
+                    .font(.footnote.bold())
+                    .foregroundStyle(MirrorShadeTheme.highlight)
+                    .frame(width: 36, height: 28)
+                    .background(MirrorShadeTheme.button, in: Capsule())
+                    .frame(width: 44, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .help("Tags")
         }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func tagChip(
-        name: String,
-        color: Color,
-        count: Int,
-        selected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Circle().fill(color).frame(width: 8, height: 8)
-                Text(name).font(.system(size: 11, weight: .bold))
-                Text("\(count)").font(.system(size: 10).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.65))
+    private func chip(_ tag: AnimationTag?, count: Int) -> some View {
+        let selected = model.selectedTagID == tag?.id
+        let color = tag?.color ?? .white
+
+        return Button {
+            if let tag { model.selectTag(tag) } else { model.selectAllFrames() }
+        } label: {
+            HStack(spacing: 4) {
+                Circle().fill(color).frame(width: 7, height: 7)
+                Text(verbatim: tag?.name ?? model.localizedName("All frames"))
+                    .fontWeight(.semibold)
+                Text(count, format: .number)
+                    .monospacedDigit().opacity(0.8)
             }
-            .padding(.horizontal, 9).frame(minHeight: 34)
+            .font(.caption2)
+            .lineLimit(1)
+            .foregroundStyle(MirrorShadeTheme.text)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 28)
             .background(
                 selected ? MirrorShadeTheme.accent : MirrorShadeTheme.button,
                 in: Capsule()
             )
-            .overlay(
-                Capsule().stroke(
-                    selected ? Color.clear : color.opacity(0.55),
-                    lineWidth: 1
-                )
-            )
+            .overlay {
+                if selected { Capsule().strokeBorder(color, lineWidth: 1) }
+            }
+            .frame(minHeight: 32)
+            .contentShape(Rectangle())
         }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

@@ -47,7 +47,7 @@ extension EditorViewModel {
         }
     }
 
-    func presentShare(_ urls: [URL], failureMessage: String) {
+    func presentShare(_ urls: [URL], failureMessage: LocalizedStringKey) {
         guard !urls.isEmpty else {
             exportErrorMessage = failureMessage
             showExportError = true
@@ -73,7 +73,7 @@ extension EditorViewModel {
         presentShare(
             urls,
             failureMessage:
-                "\(format.rawValue) konnte auf diesem Gerät nicht geschrieben werden. PNG funktioniert immer."
+                "\(format.rawValue) could not be saved on this device. Try PNG."
         )
     }
 
@@ -86,7 +86,7 @@ extension EditorViewModel {
         )
         presentShare(
             url.map { [$0] } ?? [],
-            failureMessage: "GIF konnte nicht erstellt werden."
+            failureMessage: "Could not create the GIF."
         )
     }
 
@@ -106,7 +106,7 @@ extension EditorViewModel {
         else {
             presentShare(
                 [],
-                failureMessage: "Sprite-Sheet konnte nicht erstellt werden."
+                failureMessage: "Could not create the sprite sheet."
             )
             return
         }
@@ -147,7 +147,7 @@ extension EditorViewModel {
         }
         presentShare(
             urls,
-            failureMessage: "Sprite-Sheet konnte nicht erstellt werden."
+            failureMessage: "Could not create the sprite sheet."
         )
     }
 
@@ -166,7 +166,7 @@ extension EditorViewModel {
         }
         presentShare(
             urls,
-            failureMessage: "Frames konnten nicht exportiert werden."
+            failureMessage: "Could not export the frames."
         )
     }
 
@@ -192,13 +192,13 @@ extension EditorViewModel {
         else {
             presentShare(
                 [],
-                failureMessage: "HTML-Webseite konnte nicht erstellt werden."
+                failureMessage: "Could not create the HTML page."
             )
             return
         }
         presentShare(
             [url],
-            failureMessage: "HTML-Webseite konnte nicht erstellt werden."
+            failureMessage: "Could not create the HTML page."
         )
     }
 }

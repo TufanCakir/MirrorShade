@@ -1,182 +1,193 @@
 import SwiftUI
+import UIKit
 
 struct EditorCanvas: View {
     let model: EditorViewModel
 
+    private let outline = RoundedRectangle(cornerRadius: 6)
+
     var body: some View {
         GeometryReader { geo in
-            let scale = min(
-                geo.size.width / CGFloat(model.canvasWidth),
-                geo.size.height / CGFloat(model.canvasHeight)
-            )
-            let size = CGSize(
-                width: CGFloat(model.canvasWidth) * scale,
-                height: CGFloat(model.canvasHeight) * scale
-            )
+            let width = CGFloat(max(1, model.canvasWidth))
+            let height = CGFloat(max(1, model.canvasHeight))
+            let scale = min(geo.size.width / width, geo.size.height / height)
+            let size = CGSize(width: width * scale, height: height * scale)
 
-            ZStack {
-                if model.whiteBackground {
-                    Color.white
-                } else {
-                    Checkerboard()
-                }
-                if model.referenceVisible, let image = model.referenceImage,
-                    !model.referenceOverDrawing
-                {
-                    referenceLayer(image, size: size)
-                }
-                let scene = model.canvasScene
-                Canvas { context, canvasSize in
-                    scene.draw(in: context, size: canvasSize)
-                }
-                if model.referenceVisible, let image = model.referenceImage,
-                    model.referenceOverDrawing
-                {
-                    referenceLayer(image, size: size)
-                }
-                if let hover = model.hoverPoint, !model.referenceEditMode,
-                    !model.handMode
-                {
-                    let diameter = max(
-                        4,
-                        model.brushSize / Double(model.canvasWidth) * size.width
-                    )
-                    Circle()
-                        .stroke(
-                            MirrorShadeTheme.accent.opacity(0.8),
-                            lineWidth: 1.5
-                        )
-                        .frame(width: diameter, height: diameter)
-                        .offset(
-                            x: (hover.x - 0.5) * size.width,
-                            y: (hover.y - 0.5) * size.height
-                        )
-                        .allowsHitTesting(false)
-                }
-                TouchCaptureView(
-                    onTouch: { touch in model.handleTouch(touch, size: size) },
-                    onMultiTouch: model.beginMultiTouch,
-                    onHover: { model.updateHover($0, size: size) },
-                    onPencilDoubleTap: { model.toggleEraserWithPencil() }
-                )
-                .frame(width: size.width, height: size.height)
-            }
-            .frame(width: size.width, height: size.height)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay {
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(MirrorShadeTheme.divider, lineWidth: 1)
-                if model.mirrorMode
-                    || (model.brush == .fill && model.fill.mode == .mirror)
-                {
-                    let horizontalAxis =
-                        model.brush == .fill && model.fill.vertical
-                    Rectangle().fill(MirrorShadeTheme.accent.opacity(0.5))
-                        .frame(
-                            width: horizontalAxis ? size.width : 1,
-                            height: horizontalAxis ? 1 : size.height
-                        )
-                }
-            }
-            .overlay {
-                if model.referenceEditMode {
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(
-                            MirrorShadeTheme.accent,
-                            style: StrokeStyle(lineWidth: 2, dash: [7, 5])
-                        )
-                }
-            }
-            .scaleEffect(model.zoom)
-            .offset(model.panOffset)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .simultaneousGesture(zoomGesture())
-            .simultaneousGesture(rotateGesture())
-            .overlay(alignment: .top) {
-                if model.referenceEditMode {
-                    HStack(spacing: 8) {
-                        Label(
-                            "Referenz: ziehen, Pinch, drehen",
-                            systemImage: "photo.on.rectangle.angled"
-                        )
-                        .font(.system(size: 11, weight: .bold))
-                        Button("Fertig") { model.referenceEditMode = false }
-                            .font(.system(size: 11, weight: .bold))
-                            .padding(.horizontal, 8).frame(height: 24)
-                            .background(MirrorShadeTheme.accent, in: Capsule())
-                    }
-                    .padding(.horizontal, 10).frame(height: 32)
-                    .background(Color.black.opacity(0.65), in: Capsule())
-                    .padding(6)
-                }
-            }
-            .overlay(
-                alignment: model.handMode && model.moveCharacter
-                    ? .topTrailing : .bottomTrailing
-            ) {
-                Button {
-                    withAnimation {
-                        model.resetZoom()
-                    }
-                } label: {
-                    Label {
-                        Text(
-                            model.zoom,
-                            format: .percent.precision(.fractionLength(0))
-                                .rounded(rule: .towardZero)
-                        )
-                    } icon: {
-                        Image(systemName: "magnifyingglass")
-                    }
-                    .font(.system(size: 11, weight: .bold).monospacedDigit())
-                    .padding(.horizontal, 8).frame(height: 26)
-                    .background(Color.black.opacity(0.55), in: Capsule())
-                }
-                .padding(6)
-            }
-            .overlay(alignment: .topLeading) {
-                if model.isPlaying {
-                    Label(
-                        "\(model.selectedTag?.name ?? "Alle") · Frame \(model.playbackIndex + 1) · \(Int(model.effectiveFPS)) FPS",
-                        systemImage: "play.fill"
-                    )
-                    .font(.system(size: 11, weight: .bold))
-                    .padding(.horizontal, 8).frame(height: 26)
-                    .background(
-                        MirrorShadeTheme.accent.opacity(0.8),
-                        in: Capsule()
-                    )
-                    .padding(6)
-                }
-            }
+            surface(size, scale: scale)
+                .scaleEffect(model.zoom)
+                .offset(model.panOffset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .contentShape(Rectangle())
+                .simultaneousGesture(zoomGesture)
+                .simultaneousGesture(rotationGesture)
+                .overlay(alignment: .top) { statusBar }
+                .overlay(alignment: zoomAlignment) { zoomButton }
         }
     }
 
-    private func referenceLayer(_ image: UIImage, size: CGSize) -> some View {
-        Image(uiImage: image)
-            .resizable()
-            .scaledToFill()
-            .frame(width: size.width, height: size.height)
-            .scaleEffect(model.referenceTransform.scale)
-            .rotationEffect(.degrees(model.referenceTransform.rotation))
-            .offset(
-                x: model.referenceTransform.offsetX * size.width,
-                y: model.referenceTransform.offsetY * size.height
+    private func surface(_ size: CGSize, scale: CGFloat) -> some View {
+        let scene = model.canvasScene
+        return ZStack {
+            if model.whiteBackground { Color.white } else { Checkerboard() }
+
+            Canvas { context, bounds in
+                scene.draw(in: context, size: bounds)
+            }
+            .zIndex(1)
+
+            if model.referenceVisible, let image = model.referenceImage {
+                reference(image, size: size)
+                    .zIndex(model.referenceOverDrawing ? 2 : 0.5)
+            }
+
+            if let point = model.hoverPoint, !model.referenceEditMode,
+                !model.handMode
+            {
+                let diameter = max(4, CGFloat(model.brushSize) * scale)
+                Circle()
+                    .stroke(
+                        MirrorShadeTheme.accent.opacity(0.8),
+                        lineWidth: 1.5
+                    )
+                    .frame(width: diameter, height: diameter)
+                    .position(x: point.x * size.width, y: point.y * size.height)
+                    .allowsHitTesting(false)
+                    .zIndex(3)
+            }
+
+            TouchCaptureView(
+                onTouch: { model.handleTouch($0, size: size) },
+                onMultiTouch: model.beginMultiTouch,
+                onHover: { model.updateHover($0, size: size) },
+                onPencilDoubleTap: { model.toggleEraserWithPencil() }
             )
+            .frame(width: size.width, height: size.height)
+            .zIndex(4)
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(outline)
+        .overlay { guides(size).allowsHitTesting(false) }
+    }
+
+    private func reference(_ image: UIImage, size: CGSize) -> some View {
+        let t = model.referenceTransform
+        return Image(uiImage: image)
+            .resizable().scaledToFill()
+            .frame(width: size.width, height: size.height)
+            .scaleEffect(t.scale)
+            .rotationEffect(.degrees(t.rotation))
+            .offset(x: t.offsetX * size.width, y: t.offsetY * size.height)
             .opacity(model.referenceOpacity)
             .allowsHitTesting(false)
     }
 
-    private func zoomGesture() -> some Gesture {
+    private func guides(_ size: CGSize) -> some View {
+        let filling = model.brush == .fill
+        let horizontal = filling && model.fill.vertical
+        return ZStack {
+            outline.stroke(MirrorShadeTheme.divider, lineWidth: 1)
+            if model.mirrorMode || (filling && model.fill.mode == .mirror) {
+                Rectangle().fill(MirrorShadeTheme.accent.opacity(0.5))
+                    .frame(
+                        width: horizontal ? size.width : 1,
+                        height: horizontal ? 1 : size.height
+                    )
+            }
+            if model.referenceEditMode {
+                outline.stroke(
+                    MirrorShadeTheme.accent,
+                    style: StrokeStyle(lineWidth: 2, dash: [7, 5])
+                )
+            }
+        }
+    }
+
+    private var zoomAlignment: Alignment {
+        model.handMode && model.moveCharacter && !model.referenceEditMode
+            && !model.isPlaying
+            ? .topTrailing : .bottomTrailing
+    }
+
+    private var zoomButton: some View {
+        Button {
+            withAnimation { model.resetZoom() }
+        } label: {
+            Label {
+                Text(
+                    model.zoom,
+                    format: .percent.precision(.fractionLength(0))
+                        .rounded(rule: .towardZero)
+                )
+            } icon: {
+                Image(systemName: "magnifyingglass")
+            }
+            .capsuleStyle()
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Reset zoom")
+        .help("Reset zoom")
+        .padding(.horizontal, 6)
+    }
+
+    @ViewBuilder private var statusBar: some View {
+        if model.referenceEditMode {
+            HStack(spacing: 6) {
+                ViewThatFits(in: .horizontal) {
+                    Label(
+                        "Reference: drag, pinch, rotate",
+                        systemImage: "photo"
+                    )
+                    Image(systemName: "photo").accessibilityLabel(
+                        "Reference image"
+                    )
+                }
+                Button("Done") { model.referenceEditMode = false }
+                    .buttonStyle(.borderedProminent)
+                    .tint(MirrorShadeTheme.accent)
+                    .controlSize(.small)
+            }
+            .capsuleStyle()
+            .padding(6)
+        } else if model.isPlaying {
+            let name =
+                model.selectedTag?.name ?? model.localizedName("All frames")
+            HStack(spacing: 5) {
+                Image(systemName: "play.fill")
+                Text(verbatim: name).lineLimit(1).layoutPriority(-1)
+                Text(
+                    "Frame \(model.playbackIndex + 1) · \(Int(model.effectiveFPS)) FPS"
+                )
+                .fixedSize()
+            }
+            .capsuleStyle()
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .allowsHitTesting(false)
+        }
+    }
+
+    private var zoomGesture: some Gesture {
         MagnifyGesture()
             .onChanged { model.magnify($0.magnification) }
             .onEnded { _ in model.finishZoom() }
     }
 
-    private func rotateGesture() -> some Gesture {
+    private var rotationGesture: some Gesture {
         RotateGesture()
             .onChanged { model.rotateReference($0.rotation.degrees) }
             .onEnded { _ in model.gestureBaseReferenceRotation = nil }
+    }
+}
+
+extension View {
+    fileprivate func capsuleStyle() -> some View {
+        font(.caption2.bold().monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.black.opacity(0.65), in: Capsule())
     }
 }

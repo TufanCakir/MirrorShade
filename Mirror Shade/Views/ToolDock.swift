@@ -1,225 +1,365 @@
 import SwiftUI
 
 struct ToolDock: View {
+
     @Bindable var model: EditorViewModel
-    private let palette: [Color] = [
-        .white, Color(white: 0.75), Color(white: 0.45), .black,
-        Color(red: 0.85, green: 0.15, blue: 0.15), .orange, .yellow,
-        .green, .cyan, .blue, .purple,
+
+    private static let palette: [Color] = [
+        .white,
+        Color(white: 0.75),
+        Color(white: 0.45),
+        .black,
+        Color(red: 0.85, green: 0.15, blue: 0.15),
+        .orange, .yellow, .green,
+        .cyan, .blue, .purple,
         Color(red: 0.95, green: 0.75, blue: 0.60),
     ]
 
+    private var isFill: Bool {
+        !model.handMode && model.brush == .fill
+    }
+
     var body: some View {
-        VStack(spacing: 6) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    toolChip(
-                        icon: "hand.draw.fill",
-                        label: "Bewegen",
-                        selected: model.handMode
-                    ) {
-                        model.selectHand()
-                    }
-                    toolChip(
-                        icon: BrushKind.fill.icon,
-                        label: BrushKind.fill.rawValue,
-                        selected: !model.handMode && model.brush == .fill
-                    ) { model.selectBrush(.fill) }
-                    .accessibilityHint(
-                        "Choose a fill mode and adjust settings."
-                    )
-                    .simultaneousGesture(
-                        LongPressGesture().onEnded { _ in
-                            model.selectBrush(.fill)
-                            model.showFill = true
-                        }
-                    )
-                    Button {
-                        model.selectBrush(.fill)
-                        model.showFill = true
-                    } label: {
-                        Image(systemName: "chevron.down.circle").frame(
-                            width: 44,
-                            height: 46
-                        )
-                    }.accessibilityLabel("Fill tools")
-                    ForEach(BrushKind.allCases.filter { $0 != .fill }) { kind in
-                        toolChip(
-                            icon: kind.icon,
-                            label: kind.rawValue,
-                            selected: !model.handMode && model.brush == kind
-                        ) {
-                            model.selectBrush(kind)
-                        }
-                    }
-                    toolChip(
-                        icon: "photo.on.rectangle.angled",
-                        label: "Referenz",
-                        selected: model.referenceImage != nil
-                            && model.referenceVisible
-                    ) {
-                        model.showReference = true
-                    }
-                    toolChip(
-                        icon: "film",
-                        label: "Frames",
-                        selected: model.showTimeline
-                    ) {
-                        withAnimation { model.showTimeline.toggle() }
-                    }
-                }
-            }
+        VStack(spacing: 4) {
+            tools
+            controls
 
-            if model.handMode {
-                MovementControls(model: model)
-            } else if model.brush == .fill {
-                FillControls(model: model)
-            } else {
-                HStack(spacing: 8) {
-                    Text("Größe").font(.system(size: 12)).frame(
-                        width: 44,
-                        alignment: .leading
-                    )
-                    Slider(value: $model.brushSize, in: 1...160)
-                    Text("\(Int(model.brushSize))").font(
-                        .system(size: 12).monospacedDigit()
-                    )
-                    .frame(width: 34, alignment: .trailing)
-                    Button {
-                        withAnimation { model.showBrushPanel.toggle() }
-                    } label: {
-                        Image(
-                            systemName: model.showBrushPanel
-                                ? "chevron.down" : "slider.horizontal.3"
-                        )
-                        .frame(width: 32, height: 32)
-                        .background(
-                            MirrorShadeTheme.button,
-                            in: RoundedRectangle(cornerRadius: 9)
-                        )
-                    }
-                }
-
-                if model.showBrushPanel {
-                    sliderRow(
-                        "Deckkraft",
-                        value: $model.opacity
-                    )
-                    sliderRow(
-                        "Härte",
-                        value: $model.hardness
-                    )
-                    HStack(spacing: 8) {
-                        Text("Druck / Tempo").font(.system(size: 12))
-                            .frame(width: 82, alignment: .leading)
-                        ProgressView(value: min(max(model.lastPressure, 0), 1))
-                        Text(
-                            model.lastPressure,
-                            format: .percent.precision(.fractionLength(0))
-                                .rounded(rule: .towardZero)
-                        )
-                        .font(.system(size: 12).monospacedDigit())
-                        .frame(width: 44, alignment: .trailing)
-                    }
-                }
-
-            }
             if !model.handMode {
-                HStack(spacing: 7) {
-                    ColorPicker(
-                        "Drawing color",
-                        selection: $model.selectedColor,
-                        supportsOpacity: false
-                    )
-                    .labelsHidden()
-                    .frame(width: 34, height: 34)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 7) {
-                            ForEach(Array(palette.enumerated()), id: \.offset) {
-                                _,
-                                color in
-                                Button {
-                                    model.selectedColor = color
-                                } label: {
-                                    Circle().fill(color)
-                                        .frame(width: 30, height: 30)
-                                        .accessibilityLabel("Select color")
-                                        .accessibilityValue(
-                                            Text(verbatim: color.hexString)
-                                        )
-                                        .overlay(
-                                            Circle().stroke(
-                                                Color.white.opacity(0.35)
-                                            )
-                                        )
-                                }
-                            }
-                        }
-                    }
-                    Button("Schatten") {
-                        model.selectShadow()
-                    }
-                    .font(.caption.bold())
-                    .padding(.horizontal, 8).frame(minHeight: 38)
-                    .background(MirrorShadeTheme.button, in: Capsule())
-                    Button("Licht") {
-                        model.selectLight()
-                    }
-                    .font(.caption.bold())
-                    .padding(.horizontal, 8).frame(minHeight: 38)
-                    .background(MirrorShadeTheme.button, in: Capsule())
-                }
+                colorBar
             }
         }
-        .padding(8)
+        .padding(6)
         .background(
             MirrorShadeTheme.panel,
             in: RoundedRectangle(cornerRadius: 16)
         )
+        .buttonStyle(.plain)
     }
 
-    private func toolChip(
-        icon: String,
-        label: String,
+    // MARK: - Tools
+
+    private var tools: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                tool(
+                    "hand.draw.fill",
+                    "Move",
+                    selected: model.handMode
+                ) {
+                    model.selectHand()
+                }
+
+                fillTool
+
+                ForEach(BrushKind.allCases) { kind in
+                    if kind != .fill {
+                        tool(
+                            kind.icon,
+                            LocalizedStringKey(kind.rawValue),
+                            selected: !model.handMode
+                                && model.brush == kind
+                        ) {
+                            model.selectBrush(kind)
+                        }
+                    }
+                }
+
+                tool(
+                    "photo.on.rectangle.angled",
+                    "Reference",
+                    selected: model.referenceImage != nil
+                        && model.referenceVisible,
+                    showTitle: false
+                ) {
+                    model.showReference = true
+                }
+
+                tool(
+                    "film",
+                    "Frames",
+                    selected: model.showTimeline,
+                    showTitle: false
+                ) {
+                    withAnimation(.snappy) {
+                        model.showTimeline.toggle()
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Fill
+
+    private var fillTool: some View {
+        HStack(spacing: 2) {
+            tool(
+                BrushKind.fill.icon,
+                "Fill",
+                selected: isFill
+            ) {
+                model.selectBrush(.fill)
+            }
+            .accessibilityHint(
+                "Long press to open fill settings."
+            )
+            .simultaneousGesture(
+                LongPressGesture().onEnded { _ in
+                    openFill()
+                }
+            )
+
+            iconButton(
+                "chevron.down",
+                "Fill tools",
+                action: openFill
+            )
+        }
+    }
+
+    private func openFill() {
+        model.selectBrush(.fill)
+        model.showFill = true
+    }
+
+    // MARK: - Controls
+
+    @ViewBuilder
+    private var controls: some View {
+        if model.handMode {
+            MovementControls(model: model)
+        } else if isFill {
+            FillControls(model: model)
+        } else {
+            brushControls
+        }
+    }
+
+    private var brushControls: some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 8) {
+                Image(systemName: "circle.dotted")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                Slider(
+                    value: $model.brushSize,
+                    in: 1...160
+                )
+                .accessibilityLabel("Brush size")
+
+                Text("\(Int(model.brushSize))")
+                    .font(.caption.monospacedDigit())
+                    .frame(width: 28, alignment: .trailing)
+
+                iconButton(
+                    model.showBrushPanel
+                        ? "chevron.up"
+                        : "slider.horizontal.3",
+                    "Brush settings"
+                ) {
+                    withAnimation(.snappy) {
+                        model.showBrushPanel.toggle()
+                    }
+                }
+            }
+
+            if model.showBrushPanel {
+                sliderRow(
+                    "Opacity",
+                    value: $model.opacity
+                )
+
+                sliderRow(
+                    "Hardness",
+                    value: $model.hardness
+                )
+
+                pressureRow
+            }
+        }
+    }
+
+    private var pressureRow: some View {
+        HStack(spacing: 8) {
+            Text("Pressure / speed")
+                .font(.caption)
+
+            ProgressView(
+                value: min(max(model.lastPressure, 0), 1)
+            )
+
+            percentage(model.lastPressure)
+        }
+    }
+
+    // MARK: - Colors
+
+    private var colorBar: some View {
+        HStack(spacing: 6) {
+            ColorPicker(
+                "Drawing color",
+                selection: $model.selectedColor,
+                supportsOpacity: false
+            )
+            .labelsHidden()
+            .frame(width: 32, height: 32)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(
+                        Self.palette.indices,
+                        id: \.self
+                    ) { index in
+                        colorButton(Self.palette[index])
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+
+            iconButton(
+                "moon.fill",
+                "Shadow"
+            ) {
+                model.selectShadow()
+            }
+
+            iconButton(
+                "sun.max.fill",
+                "Highlight"
+            ) {
+                model.selectLight()
+            }
+        }
+    }
+
+    private func colorButton(_ color: Color) -> some View {
+        let selected =
+            model.selectedColor.hexString
+            == color.hexString
+
+        return Button {
+            model.selectedColor = color
+        } label: {
+            Circle()
+                .fill(color)
+                .frame(width: 24, height: 24)
+                .overlay {
+                    Circle()
+                        .stroke(
+                            .white.opacity(0.3),
+                            lineWidth: 1
+                        )
+                }
+                .padding(3)
+                .overlay {
+                    if selected {
+                        Circle()
+                            .stroke(
+                                MirrorShadeTheme.highlight,
+                                lineWidth: 2
+                            )
+                    }
+                }
+                .frame(width: 32, height: 34)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Select color")
+        .accessibilityValue(
+            Text(verbatim: color.hexString)
+        )
+        .accessibilityAddTraits(
+            selected ? .isSelected : []
+        )
+    }
+
+    // MARK: - Components
+
+    private func tool(
+        _ icon: String,
+        _ title: LocalizedStringKey,
         selected: Bool,
+        showTitle: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(spacing: 2) {
-                Image(systemName: icon).font(.system(size: 16))
-                Text(LocalizedStringKey(label)).font(.caption.weight(.semibold))
-                    .fixedSize()
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .medium))
+
+                if selected && showTitle {
+                    Text(title)
+                        .font(.caption.bold())
+                        .fixedSize()
+                }
             }
             .padding(.horizontal, 9)
-            .frame(minWidth: 62, minHeight: 46)
+            .frame(minWidth: 40, minHeight: 38)
             .foregroundStyle(
-                selected ? MirrorShadeTheme.background : MirrorShadeTheme.text
+                selected
+                    ? MirrorShadeTheme.background
+                    : MirrorShadeTheme.text
             )
             .background(
-                selected ? MirrorShadeTheme.highlight : MirrorShadeTheme.button,
+                selected
+                    ? MirrorShadeTheme.highlight
+                    : MirrorShadeTheme.button,
                 in: RoundedRectangle(cornerRadius: 11)
             )
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel(Text(title))
+        .accessibilityAddTraits(
+            selected ? .isSelected : []
+        )
+        .help(Text(title))
+        .animation(
+            .snappy(duration: 0.18),
+            value: selected
+        )
+    }
+
+    private func iconButton(
+        _ icon: String,
+        _ title: LocalizedStringKey,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .medium))
+                .frame(width: 34, height: 34)
+                .foregroundStyle(MirrorShadeTheme.text)
+                .background(
+                    MirrorShadeTheme.button,
+                    in: RoundedRectangle(cornerRadius: 10)
+                )
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(title))
+        .help(Text(title))
     }
 
     private func sliderRow(
-        _ title: String,
+        _ title: LocalizedStringKey,
         value: Binding<Double>
     ) -> some View {
         HStack(spacing: 8) {
-            Text(LocalizedStringKey(title)).font(.caption).fixedSize().frame(
-                minWidth: 62,
-                alignment: .leading
-            )
+            Text(title)
+                .font(.caption)
+                .frame(minWidth: 62, alignment: .leading)
+
             Slider(value: value, in: 0.05...1)
-            Text(
-                value.wrappedValue,
-                format: .percent.precision(.fractionLength(0)).rounded(
-                    rule: .towardZero
-                )
-            )
-            .font(.system(size: 12).monospacedDigit())
-            .frame(width: 44, alignment: .trailing)
+                .accessibilityLabel(Text(title))
+
+            percentage(value.wrappedValue)
         }
+    }
+
+    private func percentage(_ value: Double) -> some View {
+        Text(
+            value,
+            format: .percent.precision(.fractionLength(0))
+        )
+        .font(.caption.monospacedDigit())
+        .frame(width: 42, alignment: .trailing)
     }
 }

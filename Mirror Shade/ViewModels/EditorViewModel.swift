@@ -76,10 +76,33 @@ final class EditorViewModel {
         }
     }
     var referenceImage: UIImage?
-    var referenceVisible = true
-    var referenceOpacity: Double = 0.45
-    var referenceOverDrawing = false
-    var includeReferenceInExport = false
+    var referenceVisible = true {
+        didSet {
+            guard oldValue != referenceVisible else { return }
+            scheduleAutosave()
+        }
+    }
+
+    var referenceOpacity: Double = 0.45 {
+        didSet {
+            guard oldValue != referenceOpacity else { return }
+            scheduleAutosave()
+        }
+    }
+
+    var referenceOverDrawing = false {
+        didSet {
+            guard oldValue != referenceOverDrawing else { return }
+            scheduleAutosave()
+        }
+    }
+
+    var includeReferenceInExport = false {
+        didSet {
+            guard oldValue != includeReferenceInExport else { return }
+            scheduleAutosave()
+        }
+    }
     var photoItem: PhotosPickerItem?
     var referenceTransform = ReferenceTransform() {
         didSet { scheduleAutosave() }
@@ -142,7 +165,7 @@ final class EditorViewModel {
     }
 
     var shareRequest: ShareRequest?
-    var exportErrorMessage = ""
+    var exportErrorMessage: LocalizedStringKey = "Export failed"
     var showExportError = false
 
     var fill: FillSettings =

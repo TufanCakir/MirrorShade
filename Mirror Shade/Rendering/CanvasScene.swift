@@ -72,7 +72,7 @@ struct CanvasScene {
             with: .color(MirrorShadeTheme.highlight),
             lineWidth: 1.5 / zoom
         )
-        if (mirrorMode || fill.mode == .mirror) && fill.mode.path {
+        if (mirrorMode || fill.mode == .mirror) && (fill.mode.path || fill.mode == .reshape) {
             var reflected = context
             reflected.translateBy(
                 x: fill.vertical ? 0 : size.width,

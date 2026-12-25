@@ -1,115 +1,236 @@
 import SwiftUI
 
 struct EditorHeader: View {
+
     let model: EditorViewModel
 
+    private var hasSaved: Bool {
+        model.lastSavedAt != nil
+    }
+
+    private var projectTitle: String {
+        hasSaved && !model.projectName.isEmpty
+            ? model.projectName
+            : "Mirror Shade"
+    }
+
+    private var canvasSize: String {
+        "\(model.canvasWidth) × \(model.canvasHeight) px"
+    }
+
+    private var sideName: String {
+        model.localizedName(model.side.rawValue)
+    }
+
+    private var animationName: String {
+        model.selectedTag?.name
+            ?? model.localizedName("All frames")
+    }
+
     var body: some View {
-        HStack(spacing: 4) {
-            ViewThatFits(in: .horizontal) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Mirror Shade").font(.subheadline.bold())
-                    if model.lastSavedAt == nil {
-                        Text("\(model.canvasWidth) × \(model.canvasHeight) px")
-                            .font(
-                                .caption2
-                            )
-                    } else {
-                        ViewThatFits(in: .horizontal) {
-                            Text("\(model.projectName) · gespeichert")
-                            Text("Saved")
-                        }.font(.caption2)
+        HStack(spacing: 0) {
+            projectInfo
+
+            Spacer(minLength: 2)
+
+            historyControls
+            projectControls
+            exportMenu
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(MirrorShadeTheme.text)
+    }
+
+    // MARK: - Project Information
+
+    private var projectInfo: some View {
+        ViewThatFits(in: .horizontal) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(verbatim: projectTitle)
+                        .font(.subheadline.bold())
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 180, alignment: .leading)
+
+                    if hasSaved {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(MirrorShadeTheme.highlight)
+                            .accessibilityLabel("Saved")
                     }
                 }
-                Image(
-                    systemName: model.lastSavedAt == nil
-                        ? "paintbrush.pointed.fill" : "checkmark.circle.fill"
-                )
-                .foregroundStyle(MirrorShadeTheme.highlight)
-                .accessibilityLabel(
-                    model.lastSavedAt == nil ? "Mirror Shade" : "Saved"
-                )
+
+                Text(verbatim: canvasSize)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(MirrorShadeTheme.muted)
+                    .fixedSize()
             }
-            Spacer(minLength: 0)
-            iconButton(
-                "arrow.uturn.backward",
-                "Undo",
-                disabled: model.undoStack.isEmpty
-            ) { model.undo() }
-            iconButton(
-                "arrow.uturn.forward",
-                "Redo",
-                disabled: model.redoStack.isEmpty
-            ) { model.redo() }
-            iconButton("checkmark.circle", "Jetzt speichern") {
-                model.saveProject(explicit: true)
-            }
-            iconButton("folder", "Projekte") { model.showProjects = true }
-            iconButton("slider.horizontal.3", "Settings") {
-                model.showSettings = true
-            }
-            exportMenu.accessibilityLabel("Export")
+
+            statusIcon
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var statusIcon: some View {
+        Image(
+            systemName: hasSaved
+                ? "checkmark.circle.fill"
+                : "paintbrush.pointed.fill"
+        )
+        .font(.system(size: 18, weight: .medium))
+        .foregroundStyle(MirrorShadeTheme.highlight)
+        .contentTransition(.symbolEffect(.replace))
+        .accessibilityLabel(
+            hasSaved ? Text("Saved") : Text("Mirror Shade")
+        )
+        .accessibilityValue(Text(verbatim: canvasSize))
+    }
+
+    // MARK: - History
+
+    @ViewBuilder
+    private var historyControls: some View {
+        iconButton(
+            "arrow.uturn.backward",
+            "Undo",
+            disabled: model.undoStack.isEmpty
+        ) {
+            model.undo()
+        }
+
+        iconButton(
+            "arrow.uturn.forward",
+            "Redo",
+            disabled: model.redoStack.isEmpty
+        ) {
+            model.redo()
         }
     }
 
+    // MARK: - Project Controls
+
+    @ViewBuilder
+    private var projectControls: some View {
+        iconButton("checkmark.circle", "Save now") {
+            model.saveProject(explicit: true)
+        }
+
+        iconButton("folder", "Projects") {
+            model.showProjects = true
+        }
+
+        iconButton("slider.horizontal.3", "Settings") {
+            model.showSettings = true
+        }
+    }
+
+    // MARK: - Export
+
+    private var exportMenu: some View {
+        Menu {
+            imageExports
+            animationExports
+        } label: {
+            icon("square.and.arrow.up", highlighted: true)
+        }
+        .accessibilityLabel("Export")
+        .help("Export")
+    }
+
+    @ViewBuilder
+    private var imageExports: some View {
+        Section("Current side (\(sideName))") {
+            ForEach(ExportFormat.allCases) { format in
+                Button {
+                    model.exportImage(
+                        format: format,
+                        sides: [model.side]
+                    )
+                } label: {
+                    Label(format.rawValue, systemImage: "photo")
+                }
+            }
+        }
+
+        Section("Front and back") {
+            Button("Both as PNG", systemImage: "photo.on.rectangle") {
+                model.exportImage(
+                    format: .png,
+                    sides: [.front, .back]
+                )
+            }
+        }
+    }
+
+    private var animationExports: some View {
+        Section(
+            "Animation: \(animationName) (\(model.playbackIndices.count) frames, \(sideName))"
+        ) {
+            Button("Animated GIF", systemImage: "play.rectangle") {
+                model.exportGIF()
+            }
+
+            Button(
+                "Sprite sheet + JSON atlas",
+                systemImage: "square.grid.3x3"
+            ) {
+                model.exportSpriteSheet()
+            }
+
+            Button(
+                "Individual frames (PNG)",
+                systemImage: "photo.stack"
+            ) {
+                model.exportFrameSequence()
+            }
+
+            Button("Animated HTML page", systemImage: "globe") {
+                model.exportHTML()
+            }
+        }
+    }
+
+    // MARK: - Components
+
     private func iconButton(
-        _ name: String,
-        _ label: LocalizedStringKey,
+        _ symbol: String,
+        _ title: LocalizedStringKey,
         disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Image(systemName: name)
-                .frame(width: 44, height: 44)
-                .background(
-                    MirrorShadeTheme.button,
-                    in: RoundedRectangle(cornerRadius: 9)
-                )
-                .opacity(disabled ? 0.35 : 1)
+            icon(symbol)
+                .opacity(disabled ? 0.3 : 1)
         }
-        .accessibilityLabel(Text(label))
         .disabled(disabled)
+        .accessibilityLabel(Text(title))
+        .help(Text(title))
+        .animation(
+            .easeOut(duration: 0.15),
+            value: disabled
+        )
     }
 
-    private var exportMenu: some View {
-        Menu {
-            Section(
-                "Aktuelle Seite (\(model.localizedName(model.side.rawValue)))"
-            ) {
-                ForEach(ExportFormat.allCases) { format in
-                    Button(format.rawValue) {
-                        model.exportImage(format: format, sides: [model.side])
-                    }
-                }
-            }
-            Section("Vorder- + Rückseite") {
-                Button("Beide als PNG") {
-                    model.exportImage(format: .png, sides: [.front, .back])
-                }
-            }
-            Section(
-                "Animation: \(model.selectedTag?.name ?? model.localizedName("All frames")) (\(model.playbackIndices.count) Frames, \(model.localizedName(model.side.rawValue)))"
-            ) {
-                Button("Animiertes GIF", systemImage: "play.rectangle") {
-                    model.exportGIF()
-                }
-                Button(
-                    "Sprite-Sheet + Atlas-JSON",
-                    systemImage: "square.grid.3x3"
-                ) { model.exportSpriteSheet() }
-                Button("Frames einzeln (PNG)", systemImage: "photo.stack") {
-                    model.exportFrameSequence()
-                }
-                Button("HTML-Webseite mit Animation", systemImage: "globe") {
-                    model.exportHTML()
-                }
-            }
-        } label: {
-            Image(systemName: "square.and.arrow.up")
-                .frame(width: 44, height: 44)
-                .background(
-                    MirrorShadeTheme.accent.opacity(0.55),
-                    in: RoundedRectangle(cornerRadius: 9)
-                )
-        }
+    private func icon(
+        _ symbol: String,
+        highlighted: Bool = false
+    ) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(
+                highlighted
+                    ? MirrorShadeTheme.highlight
+                    : MirrorShadeTheme.text
+            )
+            .frame(width: 36, height: 34)
+            .background(
+                highlighted
+                    ? MirrorShadeTheme.accent.opacity(0.25)
+                    : MirrorShadeTheme.button,
+                in: RoundedRectangle(cornerRadius: 10)
+            )
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
     }
 }

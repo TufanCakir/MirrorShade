@@ -151,9 +151,13 @@ nonisolated struct FillEngine {
     }
 
     // A solid overlay needs no pixel-by-pixel color calculation.
-    private func solidPNG(mask: inout FillMask, fullCanvas: Bool) throws -> Data
-    {
+    private func solidPNG(
+        mask: inout FillMask, fullCanvas: Bool, over previous: CGImage?
+    ) throws -> Data {
         let context = try bitmap(nil, width, height)
+        if let previous {
+            context.draw(previous, in: bounds)
+        }
         if !fullCanvas {
             try mask.pixels.withUnsafeMutableBytes { raw in
                 guard
@@ -185,6 +189,65 @@ nonisolated struct FillEngine {
         return data
     }
 
+    private func encode(_ output: inout [UInt8]) throws -> Data {
+        try output.withUnsafeMutableBytes { raw in
+            let cg = try bitmap(raw.baseAddress, width, height)
+            guard let image = cg.makeImage(),
+                let data = UIImage(cgImage: image).pngData()
+            else { throw FillMask.MaskError.allocation }
+            return data
+        }
+    }
+
+    private func reshape(
+        _ source: [UInt8], into pixels: inout [UInt8], from start: CGPoint, to end: CGPoint
+    ) throws {
+        let dx = (end.x - start.x) * CGFloat(width)
+        let dy = (end.y - start.y) * CGFloat(height)
+        // Keep the displacement gradient below one to avoid folding the outline.
+        let radius = max(CGFloat(min(width, height)) * 0.045, 2 * hypot(dx, dy))
+        let cx = end.x * CGFloat(width) - 0.5
+        let cy = end.y * CGFloat(height) - 0.5
+        let vertical = settings.vertical
+        for reflected in mirrored ? [false, true] : [false] {
+            let flipX = reflected && !vertical
+            let flipY = reflected && vertical
+            let x0 = flipX ? CGFloat(width - 1) - cx : cx
+            let y0 = flipY ? CGFloat(height - 1) - cy : cy
+            let left = max(0, Int(floor(x0 - radius)))
+            let right = min(width, Int(ceil(x0 + radius)) + 1)
+            for y in max(0, Int(floor(y0 - radius)))..<min(height, Int(ceil(y0 + radius)) + 1) {
+                try Task.checkCancellation()
+                for x in left..<right {
+                    let distance = hypot(CGFloat(x) - x0, CGFloat(y) - y0)
+                    guard distance < radius else { continue }
+                    if reflected && distance >= hypot(CGFloat(x) - cx, CGFloat(y) - cy) {
+                        continue
+                    }
+                    let t = distance / radius
+                    let weight = (1 - t) * (1 - t) * (1 + 2 * t)
+                    let sx = CGFloat(x) - (flipX ? -dx : dx) * weight
+                    let sy = CGFloat(y) - (flipY ? -dy : dy) * weight
+                    let dest = (y * width + x) * 4
+                    let ix = Int(settings.crisp ? sx.rounded() : floor(sx))
+                    let iy = Int(settings.crisp ? sy.rounded() : floor(sy))
+                    let fx = settings.crisp ? 0 : sx - CGFloat(ix)
+                    let fy = settings.crisp ? 0 : sy - CGFloat(iy)
+                    // Interpolate premultiplied components, treating off-canvas pixels as clear.
+                    for channel in 0..<4 {
+                        func sample(_ x: Int, _ y: Int) -> CGFloat {
+                            guard x >= 0, y >= 0, x < width, y < height else { return 0 }
+                            return CGFloat(source[(y * width + x) * 4 + channel])
+                        }
+                        let top = sample(ix, iy) * (1 - fx) + sample(ix + 1, iy) * fx
+                        let bottom = sample(ix, iy + 1) * (1 - fx) + sample(ix + 1, iy + 1) * fx
+                        pixels[dest + channel] = UInt8((top * (1 - fy) + bottom * fy).rounded())
+                    }
+                }
+            }
+        }
+    }
+
     func apply(to strokes: [Stroke], target: [UInt8]? = nil) throws -> [Stroke]
     {
         try Task.checkCancellation()
@@ -199,6 +262,20 @@ nonisolated struct FillEngine {
             points: points,
             filled: true
         )
+        if mode == .reshape {
+            guard let start = points.first, let end = points.last, start != end,
+                strokes.contains(where: { $0.side == side && $0.layer == layer })
+            else { return strokes }
+            let source = try raster(strokes, layers: [layer])
+            var pixels = source
+            try reshape(source, into: &pixels, from: start, to: end)
+            guard pixels != source else { return strokes }
+            stroke.fillPNG = try encode(&pixels)
+            stroke.opacity = 1
+            stroke.points = []
+            stroke.pixelArt = settings.crisp
+            return strokes.filter { $0.side != side || $0.layer != layer } + [stroke]
+        }
         if settings.opacity == 0 { return strokes }
         if settings.vector && !mirrored {
             stroke.evenOdd = settings.evenOdd
@@ -245,21 +322,31 @@ nonisolated struct FillEngine {
             if mirrored && !fullCanvas {
                 try mask.mirror(vertical: settings.vertical)
             }
-            stroke.fillPNG = try solidPNG(mask: &mask, fullCanvas: fullCanvas)
+            // Combine consecutive normal fills without rasterizing editable outlines.
+            var result = strokes
+            var previous: CGImage?
+            if mode == .bucket, layer == .base || layer == .sketch,
+                let i = strokes.lastIndex(where: { $0.side == side && $0.layer == layer }),
+                strokes[i].brush == .fill, strokes[i].opacity == 1,
+                strokes[i].rasterOffset == nil, strokes[i].flipped != true,
+                strokes[i].pixelArt == settings.crisp,
+                let data = strokes[i].fillPNG, let image = UIImage(data: data)?.cgImage,
+                image.width == width, image.height == height
+            {
+                previous = image
+                result.remove(at: i)
+            }
+            stroke.fillPNG = try solidPNG(
+                mask: &mask, fullCanvas: fullCanvas, over: previous
+            )
             stroke.points = []
             stroke.opacity = 1
             stroke.pixelArt = settings.crisp
-            return strokes + [stroke]
+            return result + [stroke]
         }
         guard try paint(mask, into: &output) else { return strokes }
         try Task.checkCancellation()
-        stroke.fillPNG = try output.withUnsafeMutableBytes { raw in
-            let cg = try bitmap(raw.baseAddress, width, height)
-            guard let image = cg.makeImage(),
-                let data = UIImage(cgImage: image).pngData()
-            else { throw FillMask.MaskError.allocation }
-            return data
-        }
+        stroke.fillPNG = try encode(&output)
         stroke.points = []
         stroke.opacity = 1
         stroke.pixelArt = settings.crisp

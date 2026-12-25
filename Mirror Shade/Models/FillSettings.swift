@@ -2,6 +2,7 @@ import Foundation
 
 nonisolated enum FillMode: String, Codable, CaseIterable {
     case lasso = "Lasso"
+    case reshape = "Reshape contour"
     case bucket = "Flood fill"
     case polygon = "Polygon"
     case gradient = "Gradient"
@@ -16,7 +17,7 @@ nonisolated enum FillMode: String, Codable, CaseIterable {
 
     var path: Bool { [.lasso, .polygon, .erase, .mirror].contains(self) }
     var lighting: Bool { self == .cel || self == .rim }
-    var samples: Bool { !path && !lighting && self != .replace }
+    var samples: Bool { !path && !lighting && self != .replace && self != .reshape }
 }
 
 nonisolated enum FrameScope: String, CaseIterable, Codable {

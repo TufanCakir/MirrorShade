@@ -98,7 +98,10 @@ extension EditorViewModel {
         isPlaying = false
         syncCurrentFrame()
         let newFrame = AnimationFrame(
-            name: "Frame \(frames.count + 1)",
+            name: String(
+                localized: "Frame \(frames.count + 1)",
+                locale: Locale(identifier: appLanguage)
+            ),
             strokes: duplicate ? strokes : [],
             tagID: duplicate
                 ? (frames.indices.contains(currentFrameIndex)

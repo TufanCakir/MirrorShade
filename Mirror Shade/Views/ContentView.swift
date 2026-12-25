@@ -2,81 +2,130 @@ import SwiftData
 import SwiftUI
 
 struct ContentView: View {
+
     @State private var model = EditorViewModel()
 
-    var body: some View {
-        EditorScreen(model: model)
-    }
-}
+    @Environment(\.modelContext) private var context
 
-private struct EditorScreen: View {
-    @Bindable var model: EditorViewModel
-    @Environment(\.modelContext) private var modelContext
     @Query(sort: \DrawingProject.updatedAt, order: .reverse)
     private var projects: [DrawingProject]
 
     var body: some View {
         editor
+            .sheet(isPresented: $model.showSettings) {
+                EditorSettings(model: model)
+            }
+            .sheet(isPresented: $model.showLayers) {
+                LayerPanel(model: model)
+            }
+            .sheet(isPresented: $model.showProjects) {
+                ProjectsPanel(model: model)
+            }
             .sheet(isPresented: $model.showFill) {
-                FillPanel(
-                    settings: $model.fill,
-                    selection: model.selectedFrames,
-                    toggleFrame: model.toggleFillFrame,
-                    reset: model.resetFillSettings,
-                    category: $model.fillTag,
-                    frames: model.frames,
-                    tags: model.tags,
-                    hasTexture: model.referenceImageData != nil,
-                    mirror: model.mirrorMode
-                )
-                .environment(\.locale, Locale(identifier: model.appLanguage))
+                fillPanel
+            }
+            .sheet(isPresented: $model.showReference) {
+                referenceSheet
+            }
+            .sheet(isPresented: $model.showTagManager) {
+                tagManagerSheet
+            }
+            .sheet(item: $model.shareRequest) {
+                ActivityView(items: $0.urls)
             }
             .alert(
                 model.fillError ?? "Fill failed.",
-                isPresented: Binding(
-                    get: { model.fillError != nil },
-                    set: { if !$0 { model.fillError = nil } }
-                )
-            ) { Button("OK") { model.fillError = nil } }
-            .onDisappear { model.cancelFill() }
+                isPresented: showFillError
+            ) {
+                Button("OK", role: .cancel) {}
+            }
+            .alert("Export failed", isPresented: $model.showExportError) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.exportErrorMessage)
+            }
+            .task {
+                model.start(context: context, latest: projects.first)
+            }
+            .task(id: model.isPlaying) {
+                await model.playWhileActive()
+            }
+            .onDisappear {
+                model.cancelFill()
+            }
             .environment(\.locale, Locale(identifier: model.appLanguage))
-            .tint(MirrorShadeTheme.highlight)
     }
 
+    // MARK: - Editor
+
     private var editor: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 4) {
             EditorHeader(model: model)
+
             SideToolbar(model: model)
+
             EditorCanvas(model: model)
+                .zIndex(-1)
+
             if model.showTimeline {
                 AnimationTagsBar(model: model)
                 AnimationTimeline(model: model)
             }
+
             ToolDock(model: model)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
         .background(MirrorShadeTheme.background.ignoresSafeArea())
         .foregroundStyle(MirrorShadeTheme.text)
-        .preferredColorScheme(.dark)
-        .sheet(isPresented: $model.showSettings) {
-            EditorSettings(model: model)
-        }
-        .sheet(isPresented: $model.showLayers) { LayerPanel(model: model) }
-        .sheet(isPresented: $model.showProjects) { ProjectsPanel(model: model) }
-        .sheet(isPresented: $model.showReference) { referenceSheet }
-        .sheet(isPresented: $model.showTagManager) { tagManagerSheet }
-        .sheet(item: $model.shareRequest) { request in
-            ActivityView(items: request.urls)
-        }
-        .alert("Export fehlgeschlagen", isPresented: $model.showExportError) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(model.exportErrorMessage)
-        }
-        .task { model.start(context: modelContext, latest: projects.first) }
-        .task(id: model.isPlaying) { await model.playWhileActive() }
     }
+
+    // MARK: - Alerts
+
+    private var showFillError: Binding<Bool> {
+        Binding(
+            get: { model.fillError != nil },
+            set: { if !$0 { model.fillError = nil } }
+        )
+    }
+
+    // MARK: - Fill
+
+    private var fillPanel: some View {
+        FillPanel(
+            settings: $model.fill,
+            selection: model.selectedFrames,
+            toggleFrame: model.toggleFillFrame,
+            reset: model.resetFillSettings,
+            category: $model.fillTag,
+            frames: model.frames,
+            tags: model.tags,
+            hasTexture: model.referenceImageData != nil,
+            mirror: model.mirrorMode
+        )
+    }
+
+    // MARK: - Reference
+
+    private var referenceSheet: some View {
+        ReferenceSheet(
+            photoItem: $model.photoItem,
+            hasReference: model.referenceImage != nil,
+            visible: $model.referenceVisible,
+            opacity: $model.referenceOpacity,
+            overDrawing: $model.referenceOverDrawing,
+            includeInExport: $model.includeReferenceInExport,
+            transform: $model.referenceTransform,
+            onImport: model.importReference,
+            onPhoto: model.loadPhoto,
+            onRemove: { model.setReference(data: nil) },
+            onEditOnCanvas: model.editReference,
+            onApply: model.applyReference
+        )
+        .preferredColorScheme(.dark)
+    }
+
+    // MARK: - Animation Tags
 
     private var tagManagerSheet: some View {
         TagManagerSheet(
@@ -91,26 +140,11 @@ private struct EditorScreen: View {
         )
         .preferredColorScheme(.dark)
     }
-
-    private var referenceSheet: some View {
-        ReferenceSheet(
-            photoItem: $model.photoItem,
-            hasReference: model.referenceImage != nil,
-            visible: $model.referenceVisible,
-            opacity: $model.referenceOpacity,
-            overDrawing: $model.referenceOverDrawing,
-            includeInExport: $model.includeReferenceInExport,
-            transform: $model.referenceTransform,
-            onImport: model.importReference,
-            onPhoto: model.loadPhoto,
-            onRemove: { model.setReference(data: nil) },
-            onEditOnCanvas: model.editReference
-        )
-        .preferredColorScheme(.dark)
-    }
 }
 
 #Preview {
     ContentView()
         .modelContainer(for: DrawingProject.self, inMemory: true)
+        .preferredColorScheme(.dark)
+        .tint(MirrorShadeTheme.highlight)
 }

@@ -23,6 +23,7 @@ nonisolated extension FillMode {
     var symbol: String {
         switch self {
         case .lasso: "lasso"
+        case .reshape: "arrow.up.and.down.and.arrow.left.and.right"
         case .bucket: "paintbrush.fill"
         case .polygon: "pentagon"
         case .gradient: "circle.lefthalf.filled"

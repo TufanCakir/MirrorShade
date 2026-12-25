@@ -3,151 +3,172 @@ import SwiftUI
 struct AnimationTimeline: View {
     @Bindable var model: EditorViewModel
 
+    private var selectedIndex: Int {
+        model.previewIndex ?? model.currentFrameIndex
+    }
+
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 2) {
             Button {
                 model.togglePlayback()
             } label: {
-                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                    .frame(width: 44, height: 44)
-                    .background(
-                        MirrorShadeTheme.accent,
-                        in: RoundedRectangle(cornerRadius: 10)
-                    )
+                icon(model.isPlaying ? "pause.fill" : "play.fill", active: true)
             }
+            .accessibilityLabel(model.isPlaying ? Text("Pause") : Text("Play"))
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(
-                        Array(model.syncedFrames.enumerated()),
-                        id: \.element.id
-                    ) { index, frame in
-                        frameThumbnail(frame: frame, index: index)
-                    }
-                }
+            frames
+            Button {
+                model.addFrame(duplicate: false)
+            } label: {
+                icon("plus", active: false)
             }
-
-            VStack(spacing: 4) {
-                HStack(spacing: 4) {
-                    smallButton("plus") { model.addFrame(duplicate: false) }
-                    smallButton("doc.on.doc") {
-                        model.addFrame(duplicate: true)
-                    }
-                    smallButton("trash", disabled: model.frames.count <= 1) {
-                        model.deleteFrame()
-                    }
-                }
-                HStack(spacing: 4) {
-                    Text("\(Int(model.fps)) FPS").font(
-                        .system(size: 10, weight: .bold).monospacedDigit()
-                    )
-                    Stepper("", value: $model.fps, in: 1...24, step: 1)
-                        .labelsHidden()
-                        .scaleEffect(0.75)
-                        .frame(width: 64, height: 24)
-                    Button {
-                        model.onionFrame.toggle()
-                    } label: {
-                        Image(systemName: "square.2.layers.3d")
-                            .font(.system(size: 12))
-                            .frame(width: 34, height: 32)
-                            .background(
-                                model.onionFrame
-                                    ? MirrorShadeTheme.accent
-                                    : MirrorShadeTheme.button,
-                                in: RoundedRectangle(cornerRadius: 7)
-                            )
-                    }
-                }
-            }
+            .accessibilityLabel("Add frame")
+            options
         }
-        .padding(6)
+        .buttonStyle(.plain)
+        .foregroundStyle(MirrorShadeTheme.text)
+        .padding(4)
         .background(
             MirrorShadeTheme.panel,
-            in: RoundedRectangle(cornerRadius: 14)
+            in: RoundedRectangle(cornerRadius: 12)
         )
     }
 
-    private func smallButton(
-        _ icon: String,
-        disabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: 38, height: 32)
-                .background(
-                    MirrorShadeTheme.button,
-                    in: RoundedRectangle(cornerRadius: 7)
-                )
-                .opacity(disabled ? 0.35 : 1)
+    private var frames: some View {
+        let items = model.syncedFrames
+        return ScrollViewReader { reader in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 3) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) {
+                        index,
+                        frame in
+                        thumbnail(frame, index: index).id(frame.id)
+                    }
+                }
+            }
+            .frame(height: 44)
+            .onChange(
+                of: items.indices.contains(selectedIndex)
+                    ? items[selectedIndex].id : nil,
+                initial: true
+            ) { _, id in
+                if let id { reader.scrollTo(id) }
+            }
         }
-        .disabled(disabled)
     }
 
-    private func frameThumbnail(frame: AnimationFrame, index: Int) -> some View
-    {
+    private var options: some View {
+        Menu {
+            Button("Duplicate frame", systemImage: "doc.on.doc") {
+                model.addFrame(duplicate: true)
+            }
+            Toggle(
+                "Onion skin",
+                systemImage: "square.2.layers.3d",
+                isOn: $model.onionFrame
+            )
+            Picker("FPS", selection: $model.fps) {
+                ForEach(1...24, id: \.self) { n in
+                    Text("\(n) FPS").tag(Double(n))
+                }
+            }
+            .pickerStyle(.menu)
+            Divider()
+            Button("Delete frame", systemImage: "trash", role: .destructive) {
+                model.deleteFrame()
+            }
+            .disabled(model.frames.count <= 1)
+        } label: {
+            VStack(spacing: 2) {
+                Image(
+                    systemName: model.onionFrame
+                        ? "square.2.layers.3d" : "ellipsis"
+                )
+                .foregroundStyle(
+                    model.onionFrame
+                        ? MirrorShadeTheme.highlight : MirrorShadeTheme.text
+                )
+                Text("\(Int(model.fps)) FPS").font(.caption2.monospacedDigit())
+            }
+            .frame(minWidth: 48, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Timeline options")
+        .accessibilityValue("\(Int(model.fps)) FPS")
+    }
+
+    private func thumbnail(_ frame: AnimationFrame, index: Int) -> some View {
         let strokes = model.fillPreview[index] ?? frame.strokes
         let side = model.side
         let visible = model.visibleLayers
+        let selected = index == selectedIndex
+        let shape = RoundedRectangle(cornerRadius: 7)
+
         return Button {
             model.selectFrame(index)
         } label: {
-            VStack(spacing: 1) {
-                Canvas { context, size in
-                    context.fill(
-                        Path(CGRect(origin: .zero, size: size)),
-                        with: .color(Color(white: 0.92))
-                    )
-                    for stroke in strokes
-                    where stroke.side == side && visible.contains(stroke.layer)
-                    {
-                        CanvasRenderer.render(stroke, in: context, size: size)
-                    }
+            Canvas { context, size in
+                for stroke in strokes
+                where stroke.side == side && visible.contains(stroke.layer) {
+                    CanvasRenderer.render(stroke, in: context, size: size)
                 }
-                .frame(width: 40, height: 34)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(
-                            index
-                                == (model.previewIndex
-                                    ?? model.currentFrameIndex)
-                                ? MirrorShadeTheme.accent
-                                : Color.white.opacity(0.2),
-                            lineWidth: index == model.currentFrameIndex ? 2 : 1
-                        )
+            }
+            .frame(width: 44, height: 38)
+            .background(Color(white: 0.92))
+            .overlay(alignment: .bottomLeading) {
+                Text(verbatim: String(index + 1))
+                    .font(.system(size: 10, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4)
+                    .background(.black.opacity(0.7), in: Capsule())
+                    .padding(3)
+            }
+            .overlay(alignment: .topTrailing) {
+                if let tag = model.tag(for: frame) {
+                    Circle().fill(tag.color).frame(width: 8, height: 8)
+                        .overlay(Circle().stroke(.black.opacity(0.35)))
+                        .padding(4)
                 }
-                if let frameTag = model.tag(for: frame) {
-                    RoundedRectangle(cornerRadius: 2).fill(frameTag.color)
-                        .frame(width: 40, height: 4)
-                } else {
-                    Color.clear.frame(width: 40, height: 4)
-                }
-                Text("\(index + 1)").font(
-                    .system(size: 9, weight: .bold).monospacedDigit()
+            }
+            .clipShape(shape)
+            .overlay(
+                shape.strokeBorder(
+                    selected
+                        ? MirrorShadeTheme.accent : Color.white.opacity(0.2),
+                    lineWidth: selected ? 2 : 1
                 )
-            }
+            )
+            .frame(height: 44)
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel("Frame \(index + 1)")
+        .accessibilityValue(Text(verbatim: model.tag(for: frame)?.name ?? ""))
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
-            Menu("Tag zuweisen") {
-                ForEach(model.tags) { tag in
-                    Button {
-                        model.assignTag(tag.id, toFrameAt: index)
-                    } label: {
-                        Label(
-                            tag.name,
-                            systemImage: frame.tagID == tag.id
-                                ? "checkmark" : "tag"
-                        )
-                    }
-                }
-                Divider()
-                Button("Kein Tag", systemImage: "tag.slash") {
-                    model.assignTag(nil, toFrameAt: index)
+            ForEach(model.tags) { tag in
+                Button(
+                    tag.name,
+                    systemImage: frame.tagID == tag.id ? "checkmark" : "tag"
+                ) {
+                    model.assignTag(tag.id, toFrameAt: index)
                 }
             }
+            Divider()
+            Button("No tag", systemImage: "tag.slash") {
+                model.assignTag(nil, toFrameAt: index)
+            }
         }
+    }
+
+    private func icon(_ symbol: String, active: Bool) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .semibold))
+            .frame(width: 36, height: 36)
+            .background(
+                active ? MirrorShadeTheme.accent : MirrorShadeTheme.button,
+                in: RoundedRectangle(cornerRadius: 9)
+            )
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
     }
 }

@@ -174,13 +174,36 @@ extension EditorViewModel {
     }
 
     func erase(at point: CGPoint) {
-        let threshold = max(brushSize / Double(canvasWidth), 0.01)
-        strokes.removeAll { stroke in
-            stroke.side == side && !locked.contains(stroke.layer)
-                && visibleLayers.contains(stroke.layer)
-                && stroke.points.contains {
-                    hypot($0.x - point.x, $0.y - point.y) < threshold
+        // One correction per gesture keeps the stroke underneath intact.
+        guard !currentPoints.isEmpty else { return }
+        let width = CGFloat(canvasWidth)
+        let height = CGFloat(canvasHeight)
+        func relative(_ p: CGPoint) -> CGPoint {
+            CGPoint(x: (p.x - point.x) * width, y: (p.y - point.y) * height)
+        }
+        let hit = strokes.lastIndex { stroke in
+            guard stroke.side == side, stroke.layer == layer, !stroke.filled,
+                stroke.fillPNG == nil, let first = stroke.points.first
+            else { return false }
+            let radius = (brushSize + stroke.width * width) / 2
+            var a = relative(first)
+            if hypot(a.x, a.y) <= radius { return true }
+            for p in stroke.points.dropFirst() {
+                let b = relative(p)
+                let dx = b.x - a.x
+                let dy = b.y - a.y
+                let lengthSquared = dx * dx + dy * dy
+                if lengthSquared > 0 {
+                    let t = min(1, max(0, -(a.x * dx + a.y * dy) / lengthSquared))
+                    if hypot(a.x + t * dx, a.y + t * dy) <= radius { return true }
                 }
+                a = b
+            }
+            return false
+        }
+        if let hit {
+            strokes.remove(at: hit)
+            currentPoints = []
         }
     }
 
