@@ -10,6 +10,7 @@ struct CanvasScene {
     let showBack: Bool
     let preview: Stroke?
     let draft: [CGPoint]
+    let guides: WarpGuides?
     let fill: FillSettings
     let mirrorMode: Bool
     let zoom: CGFloat
@@ -60,6 +61,66 @@ struct CanvasScene {
     }
 
     private func drawDraft(_ context: GraphicsContext, _ size: CGSize) {
+        if let guides {
+            let w = size.width / CGFloat(WarpState.divisions)
+            let h = size.height / CGFloat(WarpState.divisions)
+            var mask = Path()
+            for index in guides.frozen {
+                let p = WarpState.point(index)
+                mask.addRect(
+                    CGRect(
+                        x: p.x * size.width - w / 2,
+                        y: p.y * size.height - h / 2,
+                        width: w,
+                        height: h
+                    )
+                )
+            }
+            context.fill(mask, with: .color(.cyan.opacity(0.35)))
+            if fill.warpTool == .mesh {
+                var grid = Path()
+                for n in 0...4 {
+                    let x = size.width * CGFloat(n) / 4
+                    let y = size.height * CGFloat(n) / 4
+                    grid.move(to: CGPoint(x: x, y: 0))
+                    grid.addLine(to: CGPoint(x: x, y: size.height))
+                    grid.move(to: CGPoint(x: 0, y: y))
+                    grid.addLine(to: CGPoint(x: size.width, y: y))
+                }
+                context.stroke(grid, with: .color(.cyan), lineWidth: 1 / zoom)
+            } else if fill.warpTool == .puppet {
+                for pin in guides.pins {
+                    let r = 5 / zoom
+                    context.fill(
+                        Path(
+                            ellipseIn: CGRect(
+                                x: pin.x * size.width - r,
+                                y: pin.y * size.height - r,
+                                width: 2 * r,
+                                height: 2 * r
+                            )
+                        ),
+                        with: .color(.cyan)
+                    )
+                }
+            }
+            if let p = draft.first, fill.warpTool != .mesh {
+                let r =
+                    min(size.width, size.height) * (fill.warpSize ?? 0.5) / 2
+                context.stroke(
+                    Path(
+                        ellipseIn: CGRect(
+                            x: p.x * size.width - r,
+                            y: p.y * size.height - r,
+                            width: 2 * r,
+                            height: 2 * r
+                        )
+                    ),
+                    with: .color(.cyan),
+                    lineWidth: 1 / zoom
+                )
+            }
+        }
         guard !draft.isEmpty else { return }
         let vertices = draft.map {
             CGPoint(x: $0.x * size.width, y: $0.y * size.height)
@@ -72,7 +133,9 @@ struct CanvasScene {
             with: .color(MirrorShadeTheme.highlight),
             lineWidth: 1.5 / zoom
         )
-        if (mirrorMode || fill.mode == .mirror) && (fill.mode.path || fill.mode == .reshape) {
+        if (mirrorMode || fill.mode == .mirror)
+            && (fill.mode.path || fill.mode == .reshape)
+        {
             var reflected = context
             reflected.translateBy(
                 x: fill.vertical ? 0 : size.width,

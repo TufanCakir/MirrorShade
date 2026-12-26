@@ -1,5 +1,26 @@
 import SwiftUI
 
+extension WarpTool {
+    var title: LocalizedStringKey {
+        switch self {
+        case .push: "Push"
+        case .bloat: "Bloat"
+        case .pinch: "Pinch"
+        case .twirl: "Twirl"
+        case .wave: "Wave"
+        case .stretch: "Stretch"
+        case .squash: "Squash"
+        case .ripple: "Ripple"
+        case .smooth: "Smooth"
+        case .reconstruct: "Reconstruct"
+        case .freeze: "Freeze"
+        case .thaw: "Thaw"
+        case .puppet: "Puppet warp"
+        case .mesh: "Mesh warp"
+        }
+    }
+}
+
 struct FillPanel: View {
     @Binding var settings: FillSettings
     let selection: Set<UUID>
@@ -126,7 +147,10 @@ struct FillPanel: View {
                 "Tap to light the painted silhouette. The angle points toward the light."
             )
         }
-        if mode == .erase || mode == .reshape || settings.alphaLock
+        if mode == .erase
+            || (mode == .reshape && settings.warpTool != .freeze
+                && settings.warpTool != .thaw)
+            || settings.alphaLock
             || mode == .replace
         {
             Text(
@@ -135,9 +159,61 @@ struct FillPanel: View {
             .foregroundStyle(MirrorShadeTheme.muted)
         }
         if mode == .reshape {
-            Text(
-                "Drag the edge inward or outward. The outline and fill move together on the active layer."
-            )
+            let tool = settings.warpTool ?? .push
+            Picker(
+                "Reshape contour",
+                selection: Binding(
+                    get: { settings.warpTool ?? .push },
+                    set: { settings.warpTool = $0 }
+                )
+            ) {
+                ForEach(WarpTool.allCases, id: \.self) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            .pickerStyle(.menu)
+            .font(.body)
+            if tool != .mesh {
+                slider(
+                    "Brush size",
+                    Binding(
+                        get: { settings.warpSize ?? 0.5 },
+                        set: { settings.warpSize = $0 }
+                    ),
+                    0.05...1
+                )
+            }
+            if tool != .freeze && tool != .thaw {
+                slider(
+                    "Strength",
+                    Binding(
+                        get: { settings.warpStrength ?? 0.75 },
+                        set: { settings.warpStrength = $0 }
+                    )
+                )
+            }
+            switch tool {
+            case .puppet:
+                Text(
+                    "Tap to add or remove fixed pins. Drag to move nearby artwork."
+                )
+            case .mesh:
+                Text(
+                    "Drag a grid intersection to reshape the surrounding area."
+                )
+            case .freeze, .thaw:
+                Text(
+                    "Paint to protect or release areas. Blue marks protected areas."
+                )
+            case .twirl:
+                Text("Drag left or right to change the direction of rotation.")
+            case .smooth, .reconstruct:
+                Text("Drag over a previous warp to smooth or restore it.")
+            default:
+                Text(
+                    "Drag from the center of the area. Longer drags increase the effect."
+                )
+            }
         }
     }
 

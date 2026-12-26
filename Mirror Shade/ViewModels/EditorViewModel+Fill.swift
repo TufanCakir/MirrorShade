@@ -6,6 +6,7 @@ extension EditorViewModel {
     }
 
     func resetFillSettings() {
+        warpGuides = WarpGuides()
         fill = FillSettings(mode: fill.mode)
     }
 
@@ -23,8 +24,8 @@ extension EditorViewModel {
 
     func commitFill(_ changes: [Int: [Stroke]]) {
         guard !changes.isEmpty,
-              !locked.contains(layer),
-              visibleLayers.contains(layer)
+            !locked.contains(layer),
+            visibleLayers.contains(layer)
         else { return }
 
         pushHistory(indices: Array(changes.keys))
@@ -84,7 +85,7 @@ extension EditorViewModel {
         options.width = max(1, fill.width * factor)
         options.scale = max(1, (fill.scale * factor).rounded())
         options.spacing *= factor
-        let engine = FillEngine(
+        var engine = FillEngine(
             width: max(1, Int(canvas.width * factor)),
             height: max(1, Int(canvas.height * factor)),
             side: side,
@@ -96,6 +97,7 @@ extension EditorViewModel {
             mirror: mirrorMode,
             texture: referenceImageData
         )
+        engine.guides = warpGuides
         let project = currentProjectID
         fillBusy = !preview || fill.mode == .replace
         fillTask = Task { [weak self] in
@@ -158,6 +160,63 @@ extension EditorViewModel {
 
     func fillTouch(_ phase: TouchPhase, point: CGPoint, size: CGSize) {
         guard !fillBusy, gestureBaseZoom == nil else { return }
+        if fill.mode == .reshape {
+            let tool = fill.warpTool ?? .push
+            if tool == .freeze || tool == .thaw {
+                if phase == .cancelled || phase == .ended {
+                    draft = []
+                    return
+                }
+                let radius =
+                    (fill.warpSize ?? 0.5) * min(size.width, size.height) / 2
+                var frozen = warpGuides.frozen
+                for i in 0..<WarpState.count {
+                    let p = WarpState.point(i)
+                    if hypot(
+                        (p.x - point.x) * size.width,
+                        (p.y - point.y) * size.height
+                    ) <= radius {
+                        if tool == .freeze {
+                            frozen.insert(i)
+                        } else {
+                            frozen.remove(i)
+                        }
+                    }
+                }
+                warpGuides.frozen = frozen
+                draft = [point]
+                return
+            }
+            if tool == .mesh && phase == .began {
+                cancelFill()
+                draft = [
+                    CGPoint(
+                        x: (point.x * 4).rounded() / 4,
+                        y: (point.y * 4).rounded() / 4
+                    )
+                ]
+                return
+            }
+            if tool == .puppet, phase == .ended, let first = draft.first,
+                hypot(
+                    (first.x - point.x) * size.width,
+                    (first.y - point.y) * size.height
+                ) * zoom < 6
+            {
+                cancelFill()
+                if let i = warpGuides.pins.firstIndex(where: {
+                    hypot(
+                        ($0.x - point.x) * size.width,
+                        ($0.y - point.y) * size.height
+                    ) * zoom < 15
+                }) {
+                    warpGuides.pins.remove(at: i)
+                } else {
+                    warpGuides.pins.append(point)
+                }
+                return
+            }
+        }
         if fill.mode == .polygon {
             switch phase {
             case .began:

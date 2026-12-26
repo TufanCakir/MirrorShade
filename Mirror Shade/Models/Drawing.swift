@@ -108,6 +108,7 @@ nonisolated struct Stroke: Identifiable, Codable, Equatable {
     /// Optional, damit alte Projekte weiter laden.
     var widthFactors: [Double]?
     var fillPNG: Data?
+    var warp: WarpState?
     var rasterOffset: CGSize?
     var flipped: Bool?
     var evenOdd: Bool?

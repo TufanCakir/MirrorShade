@@ -34,7 +34,10 @@ final class EditorViewModel {
         didSet { scheduleAutosave() }
     }
     var currentFrameIndex = 0 {
-        didSet { endMovement() }
+        didSet {
+            if oldValue != currentFrameIndex { warpGuides = WarpGuides() }
+            endMovement()
+        }
     }
     var strokes: [Stroke] = [] {
         didSet { scheduleAutosave() }
@@ -116,13 +119,17 @@ final class EditorViewModel {
 
     var side: CanvasSide = .front {
         didSet {
+            warpGuides = WarpGuides()
             if oldValue != side { scheduleAutosave() }
             endMovement()
             cancelFill()
         }
     }
     var layer: LayerKind = .sketch {
-        didSet { cancelFill() }
+        didSet {
+            warpGuides = WarpGuides()
+            cancelFill()
+        }
     }
     var brush: BrushKind = .ink {
         didSet { cancelFill() }
@@ -189,6 +196,9 @@ final class EditorViewModel {
     @ObservationIgnored var fillTask: Task<Void, Never>?
     @ObservationIgnored var previewRunning = false
     var fillBusy = false
+    var warpGuides = WarpGuides()
+    var tweenProgress: Int?
+    @ObservationIgnored var tweenTask: Task<Void, Never>?
     var fillError: LocalizedStringKey?
     var draft: [CGPoint] = []
     var draggedVertex: Int?

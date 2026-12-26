@@ -10,7 +10,7 @@ struct FillControls: View {
 
     private var modeTitle: LocalizedStringKey {
         mode == .reshape
-            ? "Reshape contour"
+            ? (model.fill.warpTool ?? .push).title
             : LocalizedStringKey(mode.rawValue)
     }
 

@@ -17,7 +17,9 @@ nonisolated enum FillMode: String, Codable, CaseIterable {
 
     var path: Bool { [.lasso, .polygon, .erase, .mirror].contains(self) }
     var lighting: Bool { self == .cel || self == .rim }
-    var samples: Bool { !path && !lighting && self != .replace && self != .reshape }
+    var samples: Bool {
+        !path && !lighting && self != .replace && self != .reshape
+    }
 }
 
 nonisolated enum FrameScope: String, CaseIterable, Codable {
@@ -29,6 +31,9 @@ nonisolated enum FrameScope: String, CaseIterable, Codable {
 
 nonisolated struct FillSettings: Codable, Equatable {
     var mode = FillMode.lasso
+    var warpTool: WarpTool?
+    var warpSize: Double?
+    var warpStrength: Double?
     var tolerance = 0.0
     var opacity = 1.0
     var gap = 0.0

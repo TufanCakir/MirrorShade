@@ -2,6 +2,8 @@ import SwiftUI
 
 struct AnimationTimeline: View {
     @Bindable var model: EditorViewModel
+    @State private var showTweening = false
+    @State private var tweenCount = 8
 
     private var selectedIndex: Int {
         model.previewIndex ?? model.currentFrameIndex
@@ -24,6 +26,47 @@ struct AnimationTimeline: View {
             }
             .accessibilityLabel("Add frame")
             options
+        }
+        .sheet(isPresented: $showTweening) {
+            NavigationStack {
+                Form {
+                    if let progress = model.tweenProgress {
+                        ProgressView(
+                            value: Double(progress),
+                            total: Double(tweenCount)
+                        )
+                        Button("Cancel") { model.tweenTask?.cancel() }
+                    } else {
+                        Section {
+                            Stepper(
+                                "In-between frames: \(tweenCount)",
+                                value: $tweenCount,
+                                in: 1...60
+                            )
+                            Button("Generate in-between frames") {
+                                model.generateTweens(tweenCount)
+                            }
+                            .disabled(model.tweenPlan == nil)
+                        } footer: {
+                            Text(
+                                "Duplicate a frame, then warp the active layer on the copy. New frames are inserted between the two frames. This clears undo history."
+                            )
+                        }
+                    }
+                }
+                .navigationTitle("Tweening")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if model.tweenProgress == nil {
+                        Button("Done") { showTweening = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .interactiveDismissDisabled(model.tweenProgress != nil)
+            .onChange(of: model.tweenProgress) { old, new in
+                if old != nil && new == nil { showTweening = false }
+            }
         }
         .buttonStyle(.plain)
         .foregroundStyle(MirrorShadeTheme.text)
@@ -61,6 +104,12 @@ struct AnimationTimeline: View {
         Menu {
             Button("Duplicate frame", systemImage: "doc.on.doc") {
                 model.addFrame(duplicate: true)
+            }
+            Button(
+                "Generate in-between frames",
+                systemImage: "square.stack.3d.forward.dottedline"
+            ) {
+                showTweening = true
             }
             Toggle(
                 "Onion skin",

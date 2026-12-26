@@ -1,0 +1,14 @@
+{
+    "Vorderseite": "Front",
+    "Rückseite": "Back",
+    "Bildebene": "Image layer",
+    "Skizze": "Sketch",
+    "Basis": "Base",
+    "Schatten": "Shadow",
+    "Licht": "Highlight",
+    "Bleistift": "Pencil",
+    "Cel-Schatten": "Cel shading",
+    "Rim-Light": "Rim light",
+    "Füllen": "Fill",
+    "Radierer": "Eraser"
+}

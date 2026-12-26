@@ -194,8 +194,13 @@ extension EditorViewModel {
                 let dy = b.y - a.y
                 let lengthSquared = dx * dx + dy * dy
                 if lengthSquared > 0 {
-                    let t = min(1, max(0, -(a.x * dx + a.y * dy) / lengthSquared))
-                    if hypot(a.x + t * dx, a.y + t * dy) <= radius { return true }
+                    let t = min(
+                        1,
+                        max(0, -(a.x * dx + a.y * dy) / lengthSquared)
+                    )
+                    if hypot(a.x + t * dx, a.y + t * dy) <= radius {
+                        return true
+                    }
                 }
                 a = b
             }
@@ -258,6 +263,8 @@ extension EditorViewModel {
             showBack: !isPlaying && onionSkin,
             preview: drawing ? makeStroke(points: currentPoints) : nil,
             draft: !isPlaying && brush == .fill ? draft : [],
+            guides: !isPlaying && brush == .fill && fill.mode == .reshape
+                ? warpGuides : nil,
             fill: fill,
             mirrorMode: mirrorMode,
             zoom: zoom
