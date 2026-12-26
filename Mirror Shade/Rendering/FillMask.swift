@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 nonisolated struct FillMask {
@@ -58,7 +59,7 @@ nonisolated struct FillMask {
         }
     }
 
-    // Mark runs before enqueueing their neighbours. No recursion, even on a full canvas.
+    // Four-way connectivity keeps diagonally touching regions separate.
     mutating func connected(to seed: Int, gap: Int) throws {
         guard pixels.indices.contains(seed), pixels[seed] != 0 else {
             pixels = Array(repeating: 0, count: pixels.count)
@@ -72,27 +73,26 @@ nonisolated struct FillMask {
                 pixels[i] = 0
             }
         }
-        var pending = [seed]
-        while let point = pending.popLast() {
-            try Task.checkCancellation()
-            guard pixels[point] == 255 else { continue }
-            var left = point
-            while left % width != 0 && pixels[left - 1] == 255 { left -= 1 }
-            var above = false
-            var below = false
-            let end = left - left % width + width
-            while left < end && pixels[left] == 255 {
-                pixels[left] = 1
-                let up = left >= width && pixels[left - width] == 255
-                let down =
-                    left + width < pixels.count && pixels[left + width] == 255
-                if up && !above { pending.append(left - width) }
-                if down && !below { pending.append(left + width) }
-                above = up
-                below = down
-                left += 1
-            }
+        try Task.checkCancellation()
+        let status = pixels.withUnsafeMutableBytes { raw in
+            var buffer = vImage_Buffer(
+                data: raw.baseAddress,
+                height: vImagePixelCount(height),
+                width: vImagePixelCount(width),
+                rowBytes: width
+            )
+            return vImageFloodFill_Planar8(
+                &buffer,
+                nil,
+                vImagePixelCount(seed % width),
+                vImagePixelCount(seed / width),
+                1,
+                4,
+                vImage_Flags(kvImageNoFlags)
+            )
         }
+        guard status == kvImageNoError else { throw MaskError.allocation }
+        try Task.checkCancellation()
         for i in pixels.indices { pixels[i] = pixels[i] == 1 ? 255 : 0 }
         if radius > 0 { try adjust(by: radius, feather: 0) }
     }

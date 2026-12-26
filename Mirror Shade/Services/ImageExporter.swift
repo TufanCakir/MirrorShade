@@ -58,6 +58,17 @@ enum ImageExporter {
         return url
     }
 
+    static func writeAppIcon(_ image: UIImage, name: String) -> URL? {
+        // Check the encoded PNG itself before offering it to the share sheet.
+        guard let url = write(image: image, format: .png, name: name),
+            let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil),
+            decoded.width == 1024, decoded.height == 1024,
+            [.none, .noneSkipFirst, .noneSkipLast].contains(decoded.alphaInfo)
+        else { return nil }
+        return url
+    }
+
     static func writeGIF(
         images: [UIImage],
         fps: Double,

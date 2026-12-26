@@ -141,6 +141,16 @@ struct EditorHeader: View {
     @ViewBuilder
     private var imageExports: some View {
         Section("Current side (\(sideName))") {
+            Menu("App icon (1024 × 1024 PNG)", systemImage: "app.dashed") {
+                Button("White background") {
+                    model.exportAppIcon(background: .white)
+                }
+                Button("Selected color as background") {
+                    model.exportAppIcon(
+                        background: UIColor(model.selectedColor)
+                    )
+                }
+            }
             ForEach(ExportFormat.allCases) { format in
                 Button {
                     model.exportImage(

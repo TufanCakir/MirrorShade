@@ -12,7 +12,8 @@ extension EditorViewModel {
     func renderImage(
         frameStrokes: [Stroke],
         exportSide: CanvasSide,
-        forceWhiteBackground: Bool = false
+        forceWhiteBackground: Bool = false,
+        iconBackground: UIColor? = nil
     ) -> UIImage {
         DrawingRenderer.image(
             strokes: frameStrokes,
@@ -25,8 +26,15 @@ extension EditorViewModel {
                 ? referenceImage : nil,
             referenceOpacity: referenceOpacity,
             referenceOverDrawing: referenceOverDrawing,
-            referenceTransform: referenceTransform
+            referenceTransform: referenceTransform,
+            iconBackground: iconBackground
         )
+    }
+
+    func exportAppIcon(background: UIColor) {
+        let image = renderImage(frameStrokes: strokes, exportSide: side, iconBackground: background)
+        let url = ImageExporter.writeAppIcon(image, name: "\(safeProjectName)-\(side.fileSuffix)-AppIcon")
+        presentShare(url.map { [$0] } ?? [], failureMessage: "Could not export the app icon.")
     }
 
     var exportNameSuffix: String {

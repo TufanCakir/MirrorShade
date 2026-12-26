@@ -11,16 +11,31 @@ nonisolated enum DrawingRenderer {
         referenceImage: UIImage? = nil,
         referenceOpacity: Double = 0.45,
         referenceOverDrawing: Bool = false,
-        referenceTransform: ReferenceTransform = ReferenceTransform()
+        referenceTransform: ReferenceTransform = ReferenceTransform(),
+        iconBackground: UIColor? = nil
     ) -> UIImage {
         let size = CGSize(width: canvasWidth, height: canvasHeight)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        format.opaque = whiteBackground
-        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        format.opaque = whiteBackground || iconBackground != nil
+        let outputSize =
+            iconBackground == nil ? size : CGSize(width: 1024, height: 1024)
+        if iconBackground != nil { format.preferredRange = .standard }
+        let renderer = UIGraphicsImageRenderer(size: outputSize, format: format)
         return renderer.image { rendererContext in
             let cg = rendererContext.cgContext
-            if whiteBackground {
+            if let iconBackground {
+                // Flatten the entire square, including any padding around a non-square canvas.
+                cg.setFillColor(iconBackground.withAlphaComponent(1).cgColor)
+                cg.fill(CGRect(origin: .zero, size: outputSize))
+                let scale = outputSize.width / max(size.width, size.height)
+                cg.translateBy(
+                    x: (outputSize.width - size.width * scale) / 2,
+                    y: (outputSize.height - size.height * scale) / 2
+                )
+                cg.scaleBy(x: scale, y: scale)
+                cg.clip(to: CGRect(origin: .zero, size: size))
+            } else if whiteBackground {
                 cg.setFillColor(UIColor.white.cgColor)
                 cg.fill(CGRect(origin: .zero, size: size))
             }
