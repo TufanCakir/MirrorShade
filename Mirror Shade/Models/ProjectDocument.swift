@@ -16,4 +16,7 @@ nonisolated struct ProjectDocument: Codable {
     var selectedTagID: UUID?
     var referenceTransform: ReferenceTransform?
     var lockedLayers: Set<LayerKind>?
+    var activeSide: CanvasSide?
+    var referenceVisible: Bool?
+    var includeReferenceInExport: Bool?
 }

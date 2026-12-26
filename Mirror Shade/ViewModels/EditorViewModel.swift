@@ -116,6 +116,7 @@ final class EditorViewModel {
 
     var side: CanvasSide = .front {
         didSet {
+            if oldValue != side { scheduleAutosave() }
             endMovement()
             cancelFill()
         }

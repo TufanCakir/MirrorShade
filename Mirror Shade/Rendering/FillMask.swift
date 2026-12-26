@@ -156,41 +156,48 @@ nonisolated struct FillMask {
         }
     }
 
-    // Fill only the inner antialiased fringe of matching ink. Never use newly
-    // covered pixels as seeds, or a thin line could leak into the exterior.
-    mutating func coverInkEdge(
-        _ rgba: [UInt8],
-        red: Double,
-        green: Double,
-        blue: Double
-    ) throws {
-        guard rgba.count == pixels.count * 4 else { throw MaskError.allocation }
+    // Repair narrow transparent seams enclosed by the selected opaque color.
+    // Require support on both sides so the outer silhouette cannot grow.
+    mutating func closeInteriorSeams(_ rgba: [UInt8]) throws {
         for y in 0..<height {
             try Task.checkCancellation()
             for x in 0..<width {
                 let i = y * width + x
-                let j = 4 * i
-                let alpha = Int(rgba[j + 3])
-                guard pixels[i] == 0, alpha > 0, alpha < 255 else { continue }
-                let touchesSelection =
-                    (x > 0 && pixels[i - 1] == 255)
-                    || (x + 1 < width && pixels[i + 1] == 255)
-                    || (y > 0 && pixels[i - width] == 255)
-                    || (y + 1 < height && pixels[i + width] == 255)
-                guard touchesSelection,
-                    abs(Double(rgba[j]) - red * Double(alpha)) <= 1,
-                    abs(Double(rgba[j + 1]) - green * Double(alpha)) <= 1,
-                    abs(Double(rgba[j + 2]) - blue * Double(alpha)) <= 1
-                else { continue }
-                let touchesInk =
-                    (x > 0 && rgba[j - 1] == 255)
-                    || (x + 1 < width && rgba[j + 7] == 255)
-                    || (y > 0 && rgba[j - width * 4 + 3] == 255)
-                    || (y + 1 < height && rgba[j + width * 4 + 3] == 255)
-                if touchesInk { pixels[i] = 254 }
+                guard pixels[i] == 0, rgba[i * 4 + 3] < 255 else { continue }
+                let across =
+                    x > 0 && x + 1 < width
+                    && pixels[i - 1] == 255 && pixels[i + 1] == 255
+                let down =
+                    y > 0 && y + 1 < height
+                    && pixels[i - width] == 255 && pixels[i + width] == 255
+                if across || down { pixels[i] = 254 }
             }
         }
         for i in pixels.indices where pixels[i] == 254 { pixels[i] = 255 }
+    }
+
+    // Extend beneath ink, never into unselected transparent background.
+    // Mark each pass separately so a scan cannot propagate across a line.
+    mutating func coverInkEdge(_ rgba: [UInt8]) throws {
+        guard rgba.count == pixels.count * 4 else { throw MaskError.allocation }
+        for pass in 0..<2 {
+            let marker = UInt8(254 - pass)
+            for y in 0..<height {
+                try Task.checkCancellation()
+                for x in 0..<width {
+                    let i = y * width + x
+                    guard pixels[i] == 0, rgba[i * 4 + 3] > 0 else { continue }
+                    if (x > 0 && pixels[i - 1] > marker)
+                        || (x + 1 < width && pixels[i + 1] > marker)
+                        || (y > 0 && pixels[i - width] > marker)
+                        || (y + 1 < height && pixels[i + width] > marker)
+                    {
+                        pixels[i] = marker
+                    }
+                }
+            }
+        }
+        for i in pixels.indices where pixels[i] >= 253 { pixels[i] = 255 }
     }
 
     // Only soften stair steps, never straight edges or the outside of the canvas.

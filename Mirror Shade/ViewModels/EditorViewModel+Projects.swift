@@ -49,7 +49,10 @@ extension EditorViewModel {
             tags: tags,
             selectedTagID: selectedTagID,
             referenceTransform: referenceTransform,
-            lockedLayers: locked
+            lockedLayers: locked,
+            activeSide: side,
+            referenceVisible: referenceVisible,
+            includeReferenceInExport: includeReferenceInExport
         )
     }
 
@@ -96,8 +99,12 @@ extension EditorViewModel {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    func renameProject(_ project: DrawingProject, to proposedName: String) -> Bool {
-        guard let projectStore, isValidProjectName(proposedName) else { return false }
+    func renameProject(_ project: DrawingProject, to proposedName: String)
+        -> Bool
+    {
+        guard let projectStore, isValidProjectName(proposedName) else {
+            return false
+        }
         let name = proposedName.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             try projectStore.rename(project, to: name)
@@ -158,6 +165,13 @@ extension EditorViewModel {
             frames.count - 1
         )
         strokes = frames[currentFrameIndex].strokes
+        // Legacy projects did not store their active side.
+        side =
+            document.activeSide
+            ?? (strokes.contains { $0.side == .front }
+                ? .front : strokes.first?.side ?? .front)
+        referenceVisible = document.referenceVisible ?? true
+        includeReferenceInExport = document.includeReferenceInExport ?? false
         fps = document.fps
         referenceOpacity = document.referenceOpacity
         referenceOverDrawing = document.referenceOverDrawing
@@ -187,6 +201,9 @@ extension EditorViewModel {
         locked = []
         selectedFrames = []
         fillTag = nil
+        side = .front
+        referenceVisible = true
+        includeReferenceInExport = false
         projectName = localizedName("New project")
         frames = [AnimationFrame(name: "Frame 1")]
         currentFrameIndex = 0

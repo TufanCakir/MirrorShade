@@ -3,22 +3,36 @@ import Foundation
 // Older documents used localized display names as serialized identifiers.
 private nonisolated enum LegacyDrawingValues {
     static let names: [String: String] = {
-        guard let url = Bundle.main.url(forResource: "LegacyDrawingValues", withExtension: "json"),
+        guard
+            let url = Bundle.main.url(
+                forResource: "LegacyDrawingValues",
+                withExtension: "json"
+            ),
             let data = try? Data(contentsOf: url),
-            let names = try? JSONDecoder().decode([String: String].self, from: data)
+            let names = try? JSONDecoder().decode(
+                [String: String].self,
+                from: data
+            )
         else { return [:] }
         return names
     }()
 }
 
-nonisolated protocol DrawingIdentifier: RawRepresentable, Codable where RawValue == String {}
+nonisolated protocol DrawingIdentifier: RawRepresentable, Codable
+where RawValue == String {}
 
 nonisolated extension DrawingIdentifier {
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let key = try container.decode(String.self)
-        guard let value = Self(rawValue: key) ?? LegacyDrawingValues.names[key].flatMap(Self.init(rawValue:)) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown drawing identifier: \(key)")
+        guard
+            let value = Self(rawValue: key)
+                ?? LegacyDrawingValues.names[key].flatMap(Self.init(rawValue:))
+        else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unknown drawing identifier: \(key)"
+            )
         }
         self = value
     }
@@ -29,7 +43,9 @@ nonisolated extension DrawingIdentifier {
     }
 }
 
-nonisolated enum CanvasSide: String, CaseIterable, Identifiable, DrawingIdentifier {
+nonisolated enum CanvasSide: String, CaseIterable, Identifiable,
+    DrawingIdentifier
+{
     case front = "Front"
     case back = "Back"
     var id: String { rawValue }
@@ -38,7 +54,8 @@ nonisolated enum CanvasSide: String, CaseIterable, Identifiable, DrawingIdentifi
 }
 
 nonisolated enum LayerKind: String, CaseIterable,
-    Identifiable, DrawingIdentifier {
+    Identifiable, DrawingIdentifier
+{
 
     case image = "Image layer"
     case sketch = "Sketch"
@@ -49,7 +66,9 @@ nonisolated enum LayerKind: String, CaseIterable,
     var id: String { rawValue }
 }
 
-nonisolated enum BrushKind: String, CaseIterable, Identifiable, DrawingIdentifier {
+nonisolated enum BrushKind: String, CaseIterable, Identifiable,
+    DrawingIdentifier
+{
     case ink = "Ink"
     case marker = "Marker"
     case pencil = "Pencil"
@@ -94,6 +113,7 @@ nonisolated struct Stroke: Identifiable, Codable, Equatable {
     var evenOdd: Bool?
     var polygon: Bool?
     var pixelArt: Bool?
+    var bucketUnderlay: Bool?
 }
 
 nonisolated struct ReferenceTransform: Codable, Equatable {

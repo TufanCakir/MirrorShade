@@ -21,7 +21,8 @@ extension EditorViewModel {
             canvasHeight: canvasHeight,
             whiteBackground: whiteBackground || forceWhiteBackground,
             visibleLayers: visibleLayers,
-            referenceImage: includeReferenceInExport ? referenceImage : nil,
+            referenceImage: referenceVisible && includeReferenceInExport
+                ? referenceImage : nil,
             referenceOpacity: referenceOpacity,
             referenceOverDrawing: referenceOverDrawing,
             referenceTransform: referenceTransform
