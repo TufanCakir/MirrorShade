@@ -92,15 +92,38 @@ struct EditorCanvas: View {
 
     private func guides(_ size: CGSize) -> some View {
         let filling = model.brush == .fill
-        let horizontal = filling && model.fill.vertical
+        let mode: DrawingSymmetry =
+            filling
+            ? (model.fill.vertical ? .horizontal : .vertical) : model.symmetry
         return ZStack {
             outline.stroke(MirrorShadeTheme.divider, lineWidth: 1)
             if model.mirrorMode || (filling && model.fill.mode == .mirror) {
-                Rectangle().fill(MirrorShadeTheme.accent.opacity(0.5))
-                    .frame(
-                        width: horizontal ? size.width : 1,
-                        height: horizontal ? 1 : size.height
-                    )
+                Path { path in
+                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                    if mode == .vertical || mode == .both {
+                        path.move(to: CGPoint(x: center.x, y: 0))
+                        path.addLine(to: CGPoint(x: center.x, y: size.height))
+                    }
+                    if mode == .horizontal || mode == .both {
+                        path.move(to: CGPoint(x: 0, y: center.y))
+                        path.addLine(to: CGPoint(x: size.width, y: center.y))
+                    }
+                    if case .radial(let count) = mode {
+                        let radius = hypot(center.x, center.y)
+                        for i in 0..<count {
+                            let angle = CGFloat(i) * 2 * .pi / CGFloat(count)
+                            path.move(to: center)
+                            path.addLine(
+                                to: CGPoint(
+                                    x: center.x + radius * sin(angle),
+                                    y: center.y - radius * cos(angle)
+                                )
+                            )
+                        }
+                    }
+                }
+                .stroke(MirrorShadeTheme.accent.opacity(0.5), lineWidth: 1)
+                .clipped()
             }
             if model.referenceEditMode {
                 outline.stroke(

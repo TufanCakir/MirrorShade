@@ -94,6 +94,7 @@ nonisolated struct GameAssetPack {
     let layers: Set<LayerKind>
 
     var removeWhite = false
+    var spriteKit = false
 
     // Normalize the channel order before scanning. Keep even the faintest nonzero alpha.
     private func prepare(_ frame: AnimationFrame, at url: URL) throws -> CGRect
@@ -207,7 +208,8 @@ nonisolated struct GameAssetPack {
             withIntermediateDirectories: true
         )
         let url = folder.appendingPathComponent(
-            name + "-" + side.fileSuffix + ".zip"
+            name + "-" + side.fileSuffix
+                + (spriteKit ? "-SpriteKit.zip" : ".zip")
         )
         do {
             guard !frames.isEmpty, self.width > 0, self.height > 0 else {
@@ -236,6 +238,11 @@ nonisolated struct GameAssetPack {
             let width = Int(crop.width)
             let height = Int(crop.height)
             let archive = try AssetArchive(url)
+            if spriteKit {
+                try writeSpriteKit(archive, staging: staging, crop: crop)
+                try archive.finish()
+                return url
+            }
             var items: [Item] = []
             let columns = max(
                 1,
@@ -375,7 +382,7 @@ nonisolated struct GameAssetPack {
 }
 
 extension EditorViewModel {
-    func exportAssetPack(removeWhite: Bool = false) {
+    func exportAssetPack(removeWhite: Bool = false, spriteKit: Bool = false) {
         guard !packingAssets else { return }
         let pack = GameAssetPack(
             name: safeProjectName,
@@ -386,7 +393,8 @@ extension EditorViewModel {
             fps: fps,
             side: side,
             layers: visibleLayers,
-            removeWhite: removeWhite
+            removeWhite: removeWhite,
+            spriteKit: spriteKit
         )
         packingAssets = true
         Task {
@@ -396,6 +404,164 @@ extension EditorViewModel {
                 url.map { [$0] } ?? [],
                 failureMessage: "Could not create the asset pack."
             )
+        }
+    }
+}
+
+extension GameAssetPack {
+    private nonisolated func writeSpriteKit(
+        _ archive: AssetArchive,
+        staging: URL,
+        crop: CGRect
+    ) throws {
+        let atlas = String(name.prefix(48))
+        let symbol = "MS" + atlas.replacingOccurrences(of: "-", with: "_")
+        var counts: [String: Int] = [:]
+        var entries: [Item] = []
+        for (i, frame) in frames.enumerated() {
+            try Task.checkCancellation()
+            try autoreleasepool {
+                let tag = tags.first { $0.id == frame.tagID }
+                let slug = (tag?.name ?? "untagged").lowercased()
+                    .map { $0.isLetter || $0.isNumber ? String($0) : "_" }
+                    .joined()
+                let prefix = slug.isEmpty ? "clip" : String(slug.prefix(48))
+                counts[prefix, default: 0] += 1
+                let file =
+                    prefix
+                    + String(format: "_%03d.png", counts[prefix, default: 0])
+                let path = atlas + ".atlas/" + file
+                let source = staging.appendingPathComponent(String(i))
+                guard
+                    let cg = UIImage(contentsOfFile: source.path)?.cgImage?
+                        .cropping(to: crop),
+                    let png = UIImage(cgImage: cg).pngData()
+                else { throw CocoaError(.fileWriteUnknown) }
+                try archive.append(path, png)
+                entries.append(
+                    Item(
+                        index: i,
+                        name: frame.name,
+                        file: path,
+                        atlas: atlas,
+                        x: 0,
+                        y: 0,
+                        tag: tag?.name,
+                        fps: tag?.fps ?? fps,
+                        loop: tag?.loop ?? true,
+                        pingPong: tag?.pingPong ?? false,
+                        skin: frame.skin,
+                        palette: frame.skin?.style.colors.map {
+                            String(format: "#%06X", $0)
+                        },
+                        skeleton: frame.skeleton,
+                        hitboxes: (frame.hitboxes ?? []).filter {
+                            $0.side == side
+                        }
+                    )
+                )
+            }
+        }
+        let manifest = Manifest(
+            canvasWidth: width,
+            canvasHeight: height,
+            frameWidth: Int(crop.width),
+            frameHeight: Int(crop.height),
+            offsetX: Int(crop.minX),
+            offsetY: Int(crop.minY),
+            side: side.fileSuffix,
+            frames: entries
+        )
+        try archive.append(atlas + ".json", JSONEncoder().encode(manifest))
+        let clips = entries.map { entry in
+            let key = URL(fileURLWithPath: entry.file).deletingPathExtension()
+                .lastPathComponent
+            let tag = entry.tag.map { String(reflecting: $0) } ?? "nil"
+            return
+                "        Frame(key: \(String(reflecting: key)), tag: \(tag), fps: \(entry.fps), loop: \(entry.loop), pingPong: \(entry.pingPong)),"
+        }.joined(separator: "\n")
+        let model = """
+            enum \(symbol) {
+                struct Frame {
+                    let key: String
+                    let tag: String?
+                    let fps: Double
+                    let loop, pingPong: Bool
+                }
+                static let frames: [Frame] = [
+            \(clips)
+                ]
+            }
+            """
+        let logic = """
+            import SpriteKit
+
+            extension \(symbol) {
+                @MainActor static func scene(tag: String? = nil) -> SKScene? {
+                    let atlas = SKTextureAtlas(named: "\(atlas)")
+                    let names = Set(atlas.textureNames)
+                    let selected = tag ?? frames.first?.tag
+                    let clip = frames.filter { $0.tag == selected }
+                    guard let first = clip.first else { return nil }
+                    var textures: [SKTexture] = []
+                    for frame in clip {
+                        let key = names.contains(frame.key) ? frame.key : frame.key + ".png"
+                        guard names.contains(key) else { return nil }
+                        let texture = atlas.textureNamed(key)
+                        texture.filteringMode = .nearest
+                        textures.append(texture)
+                    }
+                    if first.pingPong { textures += textures.dropFirst().dropLast().reversed() }
+                    let scene = SKScene(size: CGSize(width: \(width), height: \(height)))
+                    scene.scaleMode = .aspectFit
+                    scene.backgroundColor = .clear
+                    let node = SKSpriteNode(texture: textures.first)
+                    node.size = CGSize(width: \(crop.width), height: \(crop.height))
+                    node.position = CGPoint(x: \(crop.midX), y: \(CGFloat(height) - crop.midY))
+                    scene.addChild(node)
+                    let action = SKAction.animate(with: textures, timePerFrame: 1 / max(1, first.fps))
+                    node.run(first.loop ? .repeatForever(action) : action)
+                    return scene
+                }
+            }
+            """
+        let view = """
+            import SwiftUI
+            import SpriteKit
+
+            struct \(symbol)View: View {
+                var tag: String? = nil
+                @State private var scene: SKScene?
+                var body: some View {
+                    Group {
+                        if let scene {
+                            SpriteView(scene: scene, options: [.allowsTransparency])
+                                .id(ObjectIdentifier(scene))
+                        } else {
+                            Text("Check the atlas target membership and clip name.")
+                        }
+                    }
+                    .task(id: tag) { scene = \(symbol).scene(tag: tag) }
+                }
+            }
+
+            #Preview {
+                \(symbol)View().background(Color.indigo.gradient)
+            }
+            """
+        let instructions = """
+            Add \(atlas).atlas as a SpriteKit texture atlas and the three Swift files to your iOS target.
+            Keep the .atlas folder intact. Xcode packs the textures during the build.
+            Open View.swift for the preview. Use \(symbol)View(tag: "Walk") for a named clip.
+            The optional JSON stores original canvas coordinates, hitboxes and rig data.
+            Xcode decides final packed positions. Each PNG starts at (0, 0) in its own file.
+            For multiple packs, prefix Swift filenames with their project names before adding them.
+            """
+        for (path, text) in [
+            ("Model.swift", model), ("ModelView.swift", logic),
+            ("View.swift", view), ("README.txt", instructions),
+        ] {
+            try archive.append(path, Data(text.utf8))
         }
     }
 }

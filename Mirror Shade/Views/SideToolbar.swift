@@ -20,11 +20,34 @@ struct SideToolbar: View {
         HStack(spacing: 5) {
             sidePicker
 
-            toggleButton(
-                "Mirror",
-                icon: "rectangle.split.2x1",
-                isOn: $model.mirrorMode
-            )
+            Menu {
+                Button("Off") { model.mirrorMode = false }
+                symmetryButton("Vertical axis", .vertical)
+                symmetryButton("Horizontal axis", .horizontal)
+                if model.brush != .fill {
+                    symmetryButton("Both axes", .both)
+                    Section("Radial symmetry") {
+                        ForEach([3, 4, 5, 6, 8, 12, 16], id: \.self) { count in
+                            symmetryButton("\(count) rays", .radial(count))
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: symmetryIcon)
+                    .frame(width: 36, height: 34)
+                    .foregroundStyle(
+                        model.mirrorMode
+                            ? MirrorShadeTheme.background
+                            : MirrorShadeTheme.text
+                    )
+                    .background(
+                        model.mirrorMode
+                            ? MirrorShadeTheme.highlight
+                            : MirrorShadeTheme.button,
+                        in: RoundedRectangle(cornerRadius: 10)
+                    )
+            }
+            .accessibilityLabel("Mirror")
 
             toggleButton(
                 "Ghost",
@@ -54,6 +77,31 @@ struct SideToolbar: View {
         )
         .buttonStyle(.plain)
         .animation(.snappy(duration: 0.18), value: model.side)
+    }
+
+    private var symmetryIcon: String {
+        switch model.symmetry {
+        case .vertical: "rectangle.split.2x1"
+        case .horizontal: "rectangle.split.1x2"
+        case .both: "square.grid.2x2"
+        case .radial: "sun.max"
+        }
+    }
+
+    private func symmetryButton(
+        _ title: LocalizedStringKey,
+        _ mode: DrawingSymmetry
+    ) -> some View {
+        Button {
+            model.symmetry = mode
+            model.mirrorMode = true
+        } label: {
+            if model.mirrorMode && model.symmetry == mode {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
     }
 
     // MARK: - Canvas Side

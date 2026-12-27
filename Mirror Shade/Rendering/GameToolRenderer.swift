@@ -332,6 +332,33 @@ nonisolated enum GameToolRenderer {
     }
 
     private static func parts(_ stroke: Stroke, size: CGSize) -> [Part] {
+        // Build directional tools in their original orientation, then rotate the entire path.
+        if var orientation = stroke.toolOrientation,
+            let anchor = stroke.points.first
+        {
+            let origin = CGPoint(
+                x: anchor.x * size.width,
+                y: anchor.y * size.height
+            )
+            let mapped = origin.applying(orientation)
+            orientation.tx = origin.x - mapped.x
+            orientation.ty = origin.y - mapped.y
+            let inverse = orientation.inverted()
+            var source = stroke
+            source.toolOrientation = nil
+            source.points = stroke.points.map {
+                let p = CGPoint(x: $0.x * size.width, y: $0.y * size.height)
+                    .applying(inverse)
+                return CGPoint(x: p.x / size.width, y: p.y / size.height)
+            }
+            return parts(source, size: size).map {
+                Part(
+                    path: $0.path.copy(using: &orientation) ?? $0.path,
+                    width: $0.width,
+                    color: $0.color
+                )
+            }
+        }
         let points = stroke.points.map {
             CGPoint(x: $0.x * size.width, y: $0.y * size.height)
         }

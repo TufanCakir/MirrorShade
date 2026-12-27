@@ -12,6 +12,7 @@ struct CanvasScene {
     let draft: [CGPoint]
     let guides: WarpGuides?
     let fill: FillSettings
+    let symmetry: DrawingSymmetry
     let mirrorMode: Bool
     let zoom: CGFloat
 
@@ -51,11 +52,9 @@ struct CanvasScene {
         if let preview {
             CanvasRenderer.render(preview, in: context, size: size)
             if mirrorMode {
-                var mirrored = preview
-                mirrored.points = preview.points.map {
-                    CGPoint(x: 1 - $0.x, y: $0.y)
+                for copy in symmetry.copies(of: preview, size: size) {
+                    CanvasRenderer.render(copy, in: context, size: size)
                 }
-                CanvasRenderer.render(mirrored, in: context, size: size)
             }
         }
     }

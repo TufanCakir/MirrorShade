@@ -124,13 +124,25 @@ extension EditorViewModel {
         let dy = end.y - start.y
         // Sample between touch events so fast swipes leave no gaps.
         let steps = max(1, Int(ceil(max(abs(dx), abs(dy)) * 2)))
+        let transforms = mirrorMode ? symmetry.transforms : []
+        let grid = CGSize(width: tileColumns, height: tileRows)
         for i in 0...steps {
             let t = CGFloat(i) / CGFloat(steps)
             let x = min(tileColumns - 1, Int(start.x + dx * t))
             let y = min(tileRows - 1, Int(start.y + dy * t))
             tiles.cells.insert(y * tileColumns + x)
-            if mirrorMode {
-                tiles.cells.insert(y * tileColumns + tileColumns - 1 - x)
+            for transform in transforms {
+                let center = CGPoint(
+                    x: (CGFloat(x) + 0.5) / grid.width,
+                    y: (CGFloat(y) + 0.5) / grid.height
+                )
+                let target = symmetry.map(center, by: transform, size: grid)
+                guard target.x >= 0, target.x < 1, target.y >= 0, target.y < 1
+                else { continue }
+                tiles.cells.insert(
+                    Int(target.y * grid.height) * tileColumns
+                        + Int(target.x * grid.width)
+                )
             }
         }
         tiles.previous = end

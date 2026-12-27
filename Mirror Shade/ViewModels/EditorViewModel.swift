@@ -168,6 +168,15 @@ final class EditorViewModel {
     var brushSize: Double = 18  // px, bezogen auf Canvas-Breite
     var opacity: Double = 1
     var hardness: Double = 0.8
+    var symmetry: DrawingSymmetry = .vertical {
+        didSet {
+            tiles.cancel()
+            cancelFill()
+            if symmetry == .vertical || symmetry == .horizontal {
+                fill.vertical = symmetry == .horizontal
+            }
+        }
+    }
     var mirrorMode = false {
         didSet { cancelFill() }
     }

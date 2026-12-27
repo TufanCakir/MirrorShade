@@ -131,6 +131,10 @@ struct EditorHeader: View {
         Menu {
             imageExports
             animationExports
+            Button("SpriteKit atlas (ZIP)", systemImage: "square.stack.3d.up") {
+                model.exportAssetPack(spriteKit: true)
+            }
+            .disabled(model.packingAssets)
             Button("Game asset pack (ZIP)", systemImage: "archivebox") {
                 model.exportAssetPack()
             }

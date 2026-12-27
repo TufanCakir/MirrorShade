@@ -131,12 +131,12 @@ extension EditorViewModel {
             let stroke = makeStroke(points: currentPoints)
             strokes.append(stroke)
             if mirrorMode {
-                var mirrored = stroke
-                mirrored.id = UUID()
-                mirrored.points = stroke.points.map {
-                    CGPoint(x: 1 - $0.x, y: $0.y)
-                }
-                strokes.append(mirrored)
+                strokes.append(
+                    contentsOf: symmetry.copies(
+                        of: stroke,
+                        size: CGSize(width: canvasWidth, height: canvasHeight)
+                    )
+                )
             }
         case .cancelled:
             cancelCurrentStroke()
@@ -297,6 +297,7 @@ extension EditorViewModel {
             guides: !isPlaying && brush == .fill && fill.mode == .reshape
                 ? warpGuides : nil,
             fill: fill,
+            symmetry: symmetry,
             mirrorMode: mirrorMode,
             zoom: zoom
         )
