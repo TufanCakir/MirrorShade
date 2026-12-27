@@ -415,7 +415,13 @@ extension GameAssetPack {
         crop: CGRect
     ) throws {
         let atlas = String(name.prefix(48))
-        let symbol = "MS" + atlas.replacingOccurrences(of: "-", with: "_")
+        let symbol =
+            "MS"
+            + atlas.map {
+                $0.isASCII && ($0.isLetter || $0.isNumber)
+                    ? String($0)
+                    : "_"
+            }.joined()
         var counts: [String: Int] = [:]
         var entries: [Item] = []
         for (i, frame) in frames.enumerated() {
@@ -473,6 +479,7 @@ extension GameAssetPack {
             frames: entries
         )
         try archive.append(atlas + ".json", JSONEncoder().encode(manifest))
+
         let clips = entries.map { entry in
             let key = URL(fileURLWithPath: entry.file).deletingPathExtension()
                 .lastPathComponent
@@ -480,7 +487,15 @@ extension GameAssetPack {
             return
                 "        Frame(key: \(String(reflecting: key)), tag: \(tag), fps: \(entry.fps), loop: \(entry.loop), pingPong: \(entry.pingPong)),"
         }.joined(separator: "\n")
+
+        let defaultTag =
+            entries.first(where: { $0.tag != nil })?.tag
+            .map { String(reflecting: $0) } ?? "nil"
+
+        // MARK: - Model (Frame-Daten aus dem Export)
         let model = """
+            // Starter-Kit: Frame-Liste aus dem Asset-Export.
+            // Hier musst du fuer den Einstieg normalerweise nichts aendern.
             enum \(symbol) {
                 struct Frame {
                     let key: String
@@ -488,21 +503,42 @@ extension GameAssetPack {
                     let fps: Double
                     let loop, pingPong: Bool
                 }
+
                 static let frames: [Frame] = [
             \(clips)
                 ]
+
+                static var availableTags: [String] {
+                    Array(Set(frames.compactMap(\\.tag))).sorted()
+                }
             }
             """
-        let logic = """
-            import SpriteKit
 
+        // MARK: - Logic & ViewModel (SpriteKit-Szene + @Observable Starter-Steuerung)
+        let logic = """
+            import SwiftUI
+            import SpriteKit
+            import Observation
+
+            // MARK: - SpriteKit Scene Builder
             extension \(symbol) {
-                @MainActor static func scene(tag: String? = nil) -> SKScene? {
-                    let atlas = SKTextureAtlas(named: "\(atlas)")
+                @MainActor static func scene(
+                    tag: String? = nil,
+                    spriteSize: CGSize = CGSize(width: \\(crop.width), height: \\(crop.height)),
+                    spriteScale: CGFloat = 1.0,
+                    sceneBackgroundColor: UIColor = .clear,
+                    isPlaying: Bool = true,
+                    showGround: Bool = true,
+                    groundHeight: CGFloat = 40,
+                    groundColor: UIColor = .darkGray
+                ) -> SKScene? {
+                    let atlas = SKTextureAtlas(named: "\\(atlas)")
                     let names = Set(atlas.textureNames)
-                    let selected = tag ?? frames.first?.tag
+                    // Fallback auf den ersten Tag mit Namen, damit nicht nur ein untagged-Frame landet.
+                    let selected = tag ?? frames.first(where: { $0.tag != nil })?.tag ?? frames.first?.tag
                     let clip = frames.filter { $0.tag == selected }
                     guard let first = clip.first else { return nil }
+
                     var textures: [SKTexture] = []
                     for frame in clip {
                         let key = names.contains(frame.key) ? frame.key : frame.key + ".png"
@@ -512,54 +548,227 @@ extension GameAssetPack {
                         textures.append(texture)
                     }
                     if first.pingPong { textures += textures.dropFirst().dropLast().reversed() }
-                    let scene = SKScene(size: CGSize(width: \(width), height: \(height)))
+
+                    let scene = SKScene(size: CGSize(width: \\(width), height: \\(height)))
                     scene.scaleMode = .aspectFit
-                    scene.backgroundColor = .clear
-                    let node = SKSpriteNode(texture: textures.first)
-                    node.size = CGSize(width: \(crop.width), height: \(crop.height))
-                    node.position = CGPoint(x: \(crop.midX), y: \(CGFloat(height) - crop.midY))
-                    scene.addChild(node)
+                    scene.backgroundColor = sceneBackgroundColor
+
+                    if showGround {
+                        let ground = SKSpriteNode(
+                            color: groundColor,
+                            size: CGSize(width: \\(width), height: max(1, groundHeight))
+                        )
+                        ground.name = "ground"
+                        ground.anchorPoint = CGPoint(x: 0.5, y: 0)
+                        ground.position = CGPoint(x: \\(width) / 2, y: 0)
+                        scene.addChild(ground)
+                    }
+
+                 let node = SKSpriteNode(texture: textures.first)
+                 node.name = "sprite"
+                 node.size = spriteSize
+                 node.setScale(spriteScale)
+                 node.position = CGPoint(
+                     x: \(crop.midX),
+                     y: \(CGFloat(height) - crop.midY)
+                 )
+
+                 // Keep the sprite aligned with the ground.
+                 if showGround {
+                     node.anchorPoint = CGPoint(x: 0.5, y: 0)
+                     node.position.y = max(1, groundHeight)
+                 }
+
+                 scene.addChild(node)
+
                     let action = SKAction.animate(with: textures, timePerFrame: 1 / max(1, first.fps))
-                    node.run(first.loop ? .repeatForever(action) : action)
+                    node.run(first.loop ? .repeatForever(action) : action, withKey: "anim")
+                    node.isPaused = !isPlaying
                     return scene
                 }
             }
+
+            // MARK: - Starter ViewModel (@Observable)
+            @MainActor
+            @Observable
+            final class \(symbol)ViewModel {
+                // Animation ein/aus
+                var isAnimationEnabled = true
+
+                // Boden-Optionen in Szenenkoordinaten
+                var showGround = true
+                var groundHeight: CGFloat = 40
+                var groundColor: UIColor = .darkGray
+
+                // Skalierung (1.0 = Originalgroesse) und Clip-Auswahl
+                var spriteScale: CGFloat = 1.0
+              var selectedTag: String? = \(defaultTag)
+
+                // Getrennte Groessen fuer SpriteView und Sprite
+                var viewSize: CGSize = CGSize(width: 320, height: 320)
+                var spriteSize: CGSize = CGSize(width: \\(crop.width), height: \\(crop.height))
+
+                // Hintergrundfarben (SwiftUI-Container & SpriteKit-Szene)
+                var backgroundColor: Color = .indigo
+                var sceneBackgroundColor: UIColor = .clear
+
+                func toggleAnimation() {
+                    isAnimationEnabled.toggle()
+                }
+            }
             """
+
+        // MARK: - View (Starter-Kit mit @Observable, Bindings & onChange)
         let view = """
             import SwiftUI
             import SpriteKit
 
-            struct \(symbol)View: View {
-                var tag: String? = nil
+            struct \\(symbol)View: View {
+                // MARK: - Starter-Konfiguration
+                @State private var viewModel: \\(symbol)ViewModel
                 @State private var scene: SKScene?
+
+                private var showDebugControls: Bool
+
+             init(
+                    tag: String? = \(defaultTag),
+                    isPlaying: Bool = true,
+                    viewSize: CGSize = CGSize(width: 320, height: 320),
+                    spriteSize: CGSize = CGSize(width: \\(crop.width), height: \\(crop.height)),
+                    spriteScale: CGFloat = 1.0,
+                    backgroundColor: Color = .indigo,
+                    sceneBackgroundColor: UIColor = .clear,
+                    showGround: Bool = true,
+                    groundHeight: CGFloat = 40,
+                    groundColor: UIColor = .darkGray,
+                    showDebugControls: Bool = true
+                ) {
+                    let vm = \\(symbol)ViewModel()
+                    vm.selectedTag = tag
+                    vm.isAnimationEnabled = isPlaying
+                    vm.viewSize = viewSize
+                    vm.spriteSize = spriteSize
+                    vm.spriteScale = spriteScale
+                    vm.backgroundColor = backgroundColor
+                    vm.sceneBackgroundColor = sceneBackgroundColor
+                    vm.showGround = showGround
+                    vm.groundHeight = groundHeight
+                    vm.groundColor = groundColor
+
+                    self._viewModel = State(initialValue: vm)
+                    self.showDebugControls = showDebugControls
+                }
+
                 var body: some View {
-                    Group {
-                        if let scene {
-                            SpriteView(scene: scene, options: [.allowsTransparency])
-                                .id(ObjectIdentifier(scene))
-                        } else {
-                            Text("Check the atlas target membership and clip name.")
+                    VStack(spacing: 16) {
+                        // MARK: - SpriteView
+                        ZStack {
+                            viewModel.backgroundColor
+                            if let scene {
+                                SpriteView(scene: scene, options: [.allowsTransparency])
+                                    .id(ObjectIdentifier(scene))
+                            } else {
+                                Text("Check the atlas target membership and clip name.")
+                                    .multilineTextAlignment(.center)
+                                    .padding()
+                            }
+                        }
+                        .frame(width: viewModel.viewSize.width, height: viewModel.viewSize.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+
+                        // MARK: - Einfache Starter-Steuerung
+                        if showDebugControls {
+                            VStack(spacing: 10) {
+                                HStack(spacing: 12) {
+                                    Button(viewModel.isAnimationEnabled ? "Pause" : "Play") {
+                                        viewModel.toggleAnimation()
+                                    }
+                                    .buttonStyle(.borderedProminent)
+
+                                    Toggle("Ground", isOn: $viewModel.showGround)
+
+                                    Picker("Clip", selection: $viewModel.selectedTag) {
+                                        Text("Auto").tag(String?.none)
+                                        ForEach(\\(symbol).availableTags, id: \\\\.self) { tag in
+                                            Text(tag).tag(Optional(tag))
+                                        }
+                                    }
+                                    .pickerStyle(.menu)
+                                }
+
+                                HStack(spacing: 12) {
+                                    Text("Scale")
+                                        .font(.caption)
+                                    Slider(value: $viewModel.spriteScale, in: 0.25...2.0)
+                                }
+                            }
                         }
                     }
-                    .task(id: tag) { scene = \(symbol).scene(tag: tag) }
+                    .onAppear {
+                        rebuildScene()
+                    }
+                    // MARK: - Reaktive Updates bei Aenderungen
+                    .onChange(of: viewModel.selectedTag) { _, _ in
+                        rebuildScene()
+                    }
+                    .onChange(of: viewModel.showGround) { _, _ in
+                        rebuildScene()
+                    }
+                    .onChange(of: viewModel.groundHeight) { _, _ in
+                        rebuildScene()
+                    }
+                    .onChange(of: viewModel.groundColor) { _, _ in
+                        rebuildScene()
+                    }
+                    .onChange(of: viewModel.spriteSize) { _, newSize in
+                        (scene?.childNode(withName: "sprite") as? SKSpriteNode)?.size = newSize
+                    }
+                    .onChange(of: viewModel.spriteScale) { _, scale in
+                        scene?.childNode(withName: "sprite")?.setScale(scale)
+                    }
+                    .onChange(of: viewModel.sceneBackgroundColor) { _, newColor in
+                        scene?.backgroundColor = newColor
+                    }
+                    .onChange(of: viewModel.isAnimationEnabled) { _, enabled in
+                        // Pausiert nur den Sprite-Node statt die ganze Szene neu zu bauen.
+                        scene?.childNode(withName: "sprite")?.isPaused = !enabled
+                    }
+                }
+
+                // MARK: - Helper
+                private func rebuildScene() {
+                    scene = \\(symbol).scene(
+                        tag: viewModel.selectedTag,
+                        spriteSize: viewModel.spriteSize,
+                        spriteScale: viewModel.spriteScale,
+                        sceneBackgroundColor: viewModel.sceneBackgroundColor,
+                        isPlaying: viewModel.isAnimationEnabled,
+                        showGround: viewModel.showGround,
+                        groundHeight: viewModel.groundHeight,
+                        groundColor: viewModel.groundColor
+                    )
                 }
             }
 
             #Preview {
-                \(symbol)View().background(Color.indigo.gradient)
+                \\(symbol)View()
             }
             """
+
         let instructions = """
             Add \(atlas).atlas as a SpriteKit texture atlas and the three Swift files to your iOS target.
             Keep the .atlas folder intact. Xcode packs the textures during the build.
-            Open View.swift for the preview. Use \(symbol)View(tag: "Walk") for a named clip.
+            Open View.swift for the preview. Background color, sizes, and play/pause live in the View and ViewModel.
+            Use \(symbol)View(tag: "Walk", isPlaying: true) for a named clip.
             The optional JSON stores original canvas coordinates, hitboxes and rig data.
             Xcode decides final packed positions. Each PNG starts at (0, 0) in its own file.
-            For multiple packs, prefix Swift filenames with their project names before adding them.
+            Open \(symbol)View.swift for an interactive preview.
             """
         for (path, text) in [
-            ("Model.swift", model), ("ModelView.swift", logic),
-            ("View.swift", view), ("README.txt", instructions),
+            ("\(symbol)Model.swift", model),
+            ("\(symbol)ViewModel.swift", logic),
+            ("\(symbol)View.swift", view),
+            ("README.txt", instructions),
         ] {
             try archive.append(path, Data(text.utf8))
         }
