@@ -5,6 +5,9 @@ import SwiftUI
 @MainActor
 @Observable
 final class EditorViewModel {
+    var playground = PlaygroundLayout() {
+        didSet { scheduleAutosave() }
+    }
     var projectName = ""
     var currentProjectID: UUID? {
         didSet { if oldValue != currentProjectID { endMovement() } }

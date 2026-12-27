@@ -30,12 +30,13 @@ extension EditorViewModel {
         let snapshot = syncedFrames
         let hasContent =
             !snapshot.allSatisfy { $0.strokes.isEmpty }
-            || referenceImageData != nil || frames.count > 1
+            || referenceImageData != nil || frames.count > 1 || playground != PlaygroundLayout()
         guard explicit || currentProjectID != nil || hasContent else {
             return nil
         }
 
         return ProjectDocument(
+            playground: playground,
             name: projectName,
             canvasWidth: canvasWidth,
             canvasHeight: canvasHeight,
@@ -172,6 +173,7 @@ extension EditorViewModel {
                 ? .front : strokes.first?.side ?? .front)
         referenceVisible = document.referenceVisible ?? true
         includeReferenceInExport = document.includeReferenceInExport ?? false
+        playground = document.playground ?? PlaygroundLayout()
         fps = document.fps
         referenceOpacity = document.referenceOpacity
         referenceOverDrawing = document.referenceOverDrawing
@@ -204,6 +206,7 @@ extension EditorViewModel {
         side = .front
         referenceVisible = true
         includeReferenceInExport = false
+        playground = PlaygroundLayout()
         projectName = localizedName("New project")
         frames = [AnimationFrame(name: "Frame 1")]
         currentFrameIndex = 0

@@ -1,6 +1,7 @@
 import Foundation
 
 nonisolated struct ProjectDocument: Codable {
+    var playground: PlaygroundLayout?
     var name: String
     var canvasWidth: Int
     var canvasHeight: Int

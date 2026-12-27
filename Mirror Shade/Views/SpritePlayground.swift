@@ -1,78 +1,289 @@
+import ImageIO
+import PhotosUI
 import SpriteKit
 import SwiftUI
+
+nonisolated struct PlaygroundLayout: Codable, Equatable {
+    var positions = [
+        "move": CGPoint(x: 135, y: 560),
+        "jump": CGPoint(x: 504, y: 560),
+        "attack": CGPoint(x: 645, y: 560),
+    ]
+    var images: [String: Data] = [:]
+}
+
+private struct PlaygroundSurface: UIViewRepresentable {
+    let scene: PlaygroundScene
+
+    func makeUIView(context: Context) -> SKView {
+        let view = SKView()
+        view.presentScene(scene)
+        view.isPaused = false
+        return view
+    }
+
+    func updateUIView(_ view: SKView, context: Context) {
+        if view.scene !== scene { view.presentScene(scene) }
+    }
+
+    static func dismantleUIView(_ view: SKView, coordinator: ()) {
+        view.presentScene(nil)
+    }
+}
 
 struct SpritePlayground: View {
     let model: EditorViewModel
     @Environment(\.dismiss) private var dismiss
-    @State private var scene = PlaygroundScene(
-        size: CGSize(width: 720, height: 480)
-    )
+    @State private var scene: PlaygroundScene?
     @State private var stick: CGFloat = 0
     @State private var boxes = true
-    @State private var ready = false
+    @State private var animated = false
+    @State private var editing = false
+    @State private var selected = "jump"
+    @State private var dragOrigins: [String: CGPoint] = [:]
+    @State private var photo: PhotosPickerItem?
+    @State private var share: EditorViewModel.ShareRequest?
+    @State private var failed = false
+    @State private var skins: [String: UIImage] = [:]
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 12) {
-                SpriteView(
-                    scene: scene,
-                    isPaused: !ready,
-                    preferredFramesPerSecond: 60
-                )
-                .aspectRatio(1.5, contentMode: .fit)
-                .overlay { if !ready { ProgressView() } }
-                HStack {
-                    Capsule().fill(.secondary.opacity(0.25))
-                        .frame(width: 126, height: 52)
-                        .overlay {
-                            Circle().fill(MirrorShadeTheme.highlight).frame(
-                                width: 46
-                            ).offset(x: stick)
-                        }
-                        .gesture(
-                            DragGesture(minimumDistance: 0).onChanged {
-                                stick = min(40, max(-40, $0.location.x - 63))
-                                scene.direction = stick / 40
-                            }.onEnded { _ in
-                                stick = 0
-                                scene.direction = 0
+            ScrollView {
+                VStack(spacing: 16) {
+                    if let scene {
+                        GeometryReader { proxy in
+                            let scale = proxy.size.width / 720
+                            ZStack(alignment: .topLeading) {
+                                Color.secondary.opacity(0.12)
+                                PlaygroundSurface(scene: scene)
+                                    .frame(
+                                        width: proxy.size.width,
+                                        height: 480 * scale
+                                    )
+                                ForEach(["move", "jump", "attack"], id: \.self)
+                                { key in
+                                    control(key, scene: scene, scale: scale)
+                                }
                             }
-                        )
-                        .accessibilityLabel("Move")
-                        .accessibilityAdjustableAction { direction in
-                            scene.direction = direction == .increment ? 1 : -1
-                            scene.run(
-                                .sequence([
-                                    .wait(forDuration: 0.3),
-                                    .run { [weak target = scene] in
-                                        target?.direction = 0
-                                    },
-                                ])
-                            )
+                            .coordinateSpace(name: "stage")
+                            .clipShape(RoundedRectangle(cornerRadius: 16))
                         }
-                    Spacer()
-                    Button("Jump", systemImage: "arrow.up") { scene.jump() }
-                    Button("Attack", systemImage: "bolt.fill") {
-                        scene.attack()
+                        .aspectRatio(720.0 / 640, contentMode: .fit)
+                        .scrollDisabled(editing)
+                        Toggle("Play animations", isOn: $animated)
+                            .onChange(of: animated) {
+                                scene.animated = animated
+                            }
+                        Toggle("Hitboxes", isOn: $boxes)
+                            .onChange(of: boxes) { scene.showBoxes = boxes }
+                        Toggle("Edit controls", isOn: $editing)
+                            .onChange(of: editing) {
+                                scene.direction = 0
+                                stick = 0
+                                scene.isPaused = editing
+                            }
+                        if editing { customization }
+                    } else {
+                        ProgressView().frame(height: 300)
                     }
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(!ready)
-                Toggle("Hitboxes", isOn: $boxes)
-                    .onChange(of: boxes) { _, value in scene.showBoxes = value }
+                .frame(maxWidth: 620)
+                .padding()
+                .frame(maxWidth: .infinity)
             }
-            .padding()
             .navigationTitle("Playground")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(
+                        "Export playable HTML",
+                        systemImage: "square.and.arrow.up"
+                    ) {
+                        guard let scene else { return }
+                        do {
+                            let url = try scene.export(layout: model.playground)
+                            share = .init(urls: [url])
+                        } catch { failed = true }
+                    }
+                    .disabled(scene == nil)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .sheet(item: $share) { ActivityView(items: $0.urls) }
+            .alert("Could not import or export the file.", isPresented: $failed)
+            {
+                Button("OK") {}
+            }
             .task {
-                await scene.prepare(model)
-                ready = !Task.isCancelled
+                guard scene == nil else { return }
+                skins = model.playground.images.compactMapValues {
+                    UIImage(data: $0)
+                }
+                let prepared = PlaygroundScene(
+                    size: CGSize(width: 720, height: 480)
+                )
+                await prepared.prepare(model)
+                if !Task.isCancelled { scene = prepared }
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var customization: some View {
+        VStack(spacing: 14) {
+            Text("Drag the controls to reposition them.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Picker("Control", selection: $selected) {
+                Text("Move").tag("move")
+                Text("Jump").tag("jump")
+                Text("Attack").tag("attack")
+            }
+            .pickerStyle(.segmented)
+            PhotosPicker(selection: $photo, matching: .images) {
+                Label("Choose button image", systemImage: "photo")
+            }
+            .task(id: photo) {
+                guard let photo else { return }
+                let key = selected
+                defer { if self.photo == photo { self.photo = nil } }
+                guard
+                    let data = try? await photo.loadTransferable(
+                        type: Data.self
+                    ),
+                    let source = CGImageSourceCreateWithData(
+                        data as CFData,
+                        nil
+                    ),
+                    let cg = CGImageSourceCreateThumbnailAtIndex(
+                        source,
+                        0,
+                        [
+                            kCGImageSourceCreateThumbnailFromImageAlways: true,
+                            kCGImageSourceCreateThumbnailWithTransform: true,
+                            kCGImageSourceThumbnailMaxPixelSize: 512,
+                        ] as CFDictionary
+                    ),
+                    let png = UIImage(cgImage: cg).pngData()
+                else {
+                    if !Task.isCancelled { failed = true }
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                skins[key] = UIImage(cgImage: cg)
+                model.playground.images[key] = png
+            }
+            Button("Remove button image") {
+                skins[selected] = nil
+                model.playground.images[selected] = nil
+            }
+            .disabled(skins[selected] == nil)
+            Button("Reset positions") {
+                model.playground.positions = PlaygroundLayout().positions
+            }
+        }
+        .buttonStyle(.bordered)
+    }
+
+    private func control(_ key: String, scene: PlaygroundScene, scale: CGFloat)
+        -> some View
+    {
+        let move = key == "move"
+        let half: CGFloat = move ? 112 : 56
+        let point = model.playground.positions[key] ?? .zero
+        let name: LocalizedStringKey =
+            move ? "Move" : key == "jump" ? "Jump" : "Attack"
+        return ZStack {
+            if move { Capsule().fill(.secondary.opacity(0.25)) }
+            Group {
+                if let image = skins[key] {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else {
+                    Circle().fill(MirrorShadeTheme.highlight)
+                        .overlay {
+                            if !move {
+                                Image(
+                                    systemName: key == "jump"
+                                        ? "arrow.up" : "bolt.fill"
+                                )
+                                .foregroundStyle(.black)
+                            }
+                        }
+                }
+            }
+            .frame(width: 104 * scale, height: 104 * scale)
+            .offset(x: move ? stick * scale : 0)
+        }
+        .frame(width: half * 2 * scale, height: 112 * scale)
+        .overlay {
+            if editing && selected == key {
+                Capsule().stroke(.cyan, lineWidth: 2)
+            }
+        }
+        .contentShape(Rectangle())
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .named("stage"))
+                .onChanged { value in
+                    guard scale > 0 else { return }
+                    if editing {
+                        selected = key
+                        let origin = dragOrigins[key] ?? point
+                        dragOrigins[key] = origin
+                        model.playground.positions[key] = CGPoint(
+                            x: min(
+                                720 - half,
+                                max(
+                                    half,
+                                    origin.x + value.translation.width / scale
+                                )
+                            ),
+                            y: min(
+                                584,
+                                max(
+                                    56,
+                                    origin.y + value.translation.height / scale
+                                )
+                            )
+                        )
+                    } else if move {
+                        stick = min(
+                            56,
+                            max(-56, value.location.x / scale - point.x)
+                        )
+                        scene.direction = stick / 56
+                    }
+                }
+                .onEnded { _ in
+                    dragOrigins[key] = nil
+                    if move {
+                        stick = 0
+                        scene.direction = 0
+                    } else if !editing {
+                        key == "jump" ? scene.jump() : scene.attack()
+                    }
+                }
+        )
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            if editing {
+                selected = key
+            } else if move {
+                scene.step(1)
+            } else if key == "jump" {
+                scene.jump()
+            } else {
+                scene.attack()
+            }
+        }
+        .accessibilityAdjustableAction { adjustment in
+            if move && !editing {
+                scene.step(adjustment == .increment ? 1 : -1)
+            }
+        }
+        .position(x: point.x * scale, y: point.y * scale)
+        .zIndex(editing && key == selected ? 1 : 0)
     }
 }
 
@@ -80,9 +291,28 @@ struct SpritePlayground: View {
 final class PlaygroundScene: SKScene {
     private struct Pose {
         let texture: SKTexture
+        let index: Int
         let hitboxes: [SpriteHitbox]
         let fps: Double
     }
+    private var current: [Pose] = []
+    private var artwork: [UIImage] = []
+    var animated = false {
+        didSet { lastClip = "" }
+    }
+
+    func step(_ sign: CGFloat) {
+        direction = sign
+        run(
+            .sequence([
+                .wait(forDuration: 0.3),
+                .run { [weak self] in
+                    self?.direction = 0
+                },
+            ])
+        )
+    }
+
     private var clips: [String: [Pose]] = [:]
     private var fallback: [Pose] = []
     private let hero = SKSpriteNode()
@@ -156,7 +386,10 @@ final class PlaygroundScene: SKScene {
             let tag = model.tag(for: frame)
             let key = tag?.name ?? ""
             let motion = SpriteMotion.allCases.contains { $0.rawValue == key }
-            guard selected.contains(index) || motion else { continue }
+            guard
+                selected.contains(index) || motion
+                    || index == model.currentFrameIndex
+            else { continue }
             let image = DrawingRenderer.image(
                 strokes: frame.strokes,
                 side: model.side,
@@ -167,11 +400,17 @@ final class PlaygroundScene: SKScene {
             )
             let pose = Pose(
                 texture: SKTexture(image: image),
+                index: artwork.count,
                 hitboxes: (frame.hitboxes ?? []).filter {
                     $0.side == model.side
                 },
                 fps: tag?.fps ?? model.fps
             )
+            artwork.append(image)
+            if index == model.currentFrameIndex {
+                current = [pose]
+                hero.texture = pose.texture
+            }
             if motion { clips[key, default: []].append(pose) }
             if selected.contains(index) { fallback.append(pose) }
             await Task.yield()
@@ -225,8 +464,9 @@ final class PlaygroundScene: SKScene {
                 ? "Jump"
                 : abs(direction) > 0.7
                     ? "Run" : abs(direction) > 0.05 ? "Walk" : "Idle"
-        let poses =
+        let sequence =
             clips[key] ?? (key == "Run" ? clips["Walk"] : nil) ?? fallback
+        let poses = animated && !sequence.isEmpty ? sequence : current
         guard let first = poses.first else { return }
         if lastClip != key {
             elapsed = 0
@@ -295,5 +535,56 @@ final class PlaygroundScene: SKScene {
             width: r.width * hero.size.width,
             height: r.height * hero.size.height
         )
+    }
+
+    func export(layout: PlaygroundLayout) throws -> URL {
+        struct Frame: Encodable {
+            let png: Data
+            let boxes: [SpriteHitbox]
+            let fps: Double
+        }
+        struct Game: Encodable {
+            let layout: PlaygroundLayout
+            let frames: [Int: Frame]
+            let animations: [String: [Int]]
+            let size: CGSize
+            let platforms: [CGRect]
+            let showBoxes: Bool
+        }
+        var groups = animated ? clips : [:]
+        groups["default"] = animated && !fallback.isEmpty ? fallback : current
+        var frames: [Int: Frame] = [:]
+        for pose in groups.values.joined() where frames[pose.index] == nil {
+            guard let png = artwork[pose.index].pngData() else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            frames[pose.index] = Frame(
+                png: png,
+                boxes: pose.hitboxes,
+                fps: pose.fps
+            )
+        }
+        let game = Game(
+            layout: layout,
+            frames: frames,
+            animations: groups.mapValues { $0.map(\.index) },
+            size: hero.size,
+            platforms: platforms,
+            showBoxes: showBoxes
+        )
+        let data = try JSONEncoder().encode(game)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true
+        )
+        let url = directory.appendingPathComponent("Playground.html")
+        try PlaygroundPage.html(data).write(
+            to: url,
+            atomically: true,
+            encoding: .utf8
+        )
+        return url
     }
 }

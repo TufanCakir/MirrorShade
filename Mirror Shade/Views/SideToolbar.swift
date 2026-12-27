@@ -3,6 +3,7 @@ import SwiftUI
 struct SideToolbar: View {
 
     @Bindable var model: EditorViewModel
+    @State private var play = false
 
     @Environment(\.horizontalSizeClass)
     private var sizeClass
@@ -30,6 +31,17 @@ struct SideToolbar: View {
                 icon: model.onionSkin ? "eye.fill" : "eye.slash",
                 isOn: $model.onionSkin
             )
+
+            Button("Playground", systemImage: "play.rectangle.fill") {
+                model.isPlaying = false
+                play = true
+            }
+            .labelStyle(.iconOnly)
+            .frame(width: 36, height: 36)
+            .foregroundStyle(MirrorShadeTheme.highlight)
+            .fullScreenCover(isPresented: $play) {
+                SpritePlayground(model: model)
+            }
 
             Spacer(minLength: 0)
 
