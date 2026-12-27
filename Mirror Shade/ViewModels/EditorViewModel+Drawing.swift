@@ -60,6 +60,10 @@ extension EditorViewModel {
             }
             return
         }
+        if tiles.active {
+            if gestureBaseZoom == nil { paintTile(touch.phase, point: point) }
+            return
+        }
         if brush == .fill {
             fillTouch(touch.phase, point: point, size: size)
             return
@@ -157,6 +161,7 @@ extension EditorViewModel {
     }
 
     func cancelCurrentStroke() {
+        tiles.cancel()
         guard isDrawing else { return }
         if let snapshot = undoStack.last {
             strokes = snapshot[currentFrameIndex] ?? strokes
@@ -249,6 +254,7 @@ extension EditorViewModel {
     }
 
     func selectHand() {
+        tiles.close()
         referenceEditMode = false
         handMode = true
     }

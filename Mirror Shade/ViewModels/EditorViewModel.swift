@@ -38,7 +38,10 @@ final class EditorViewModel {
     }
     var currentFrameIndex = 0 {
         didSet {
-            if oldValue != currentFrameIndex { warpGuides = WarpGuides() }
+            if oldValue != currentFrameIndex {
+                tiles.cancel()
+                warpGuides = WarpGuides()
+            }
             endMovement()
         }
     }
@@ -122,6 +125,7 @@ final class EditorViewModel {
 
     var side: CanvasSide = .front {
         didSet {
+            tiles.cancel()
             warpGuides = WarpGuides()
             if oldValue != side { scheduleAutosave() }
             endMovement()
@@ -130,14 +134,19 @@ final class EditorViewModel {
     }
     var layer: LayerKind = .sketch {
         didSet {
+            tiles.cancel()
             warpGuides = WarpGuides()
             cancelFill()
         }
     }
     var selectedShape: GameShape = .triangle
     var solidShape = false
+    var tiles = TilePalette()
     var brush: BrushKind = .ink {
-        didSet { cancelFill() }
+        didSet {
+            tiles.close()
+            cancelFill()
+        }
     }
     var handMode = false {
         didSet {

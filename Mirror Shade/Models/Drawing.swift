@@ -141,6 +141,7 @@ nonisolated struct Stroke: Identifiable, Codable, Equatable {
     var evenOdd: Bool?
     var polygon: Bool?
     var pixelArt: Bool?
+    var tileMap: Bool?
     var bucketUnderlay: Bool?
     var shape: GameShape?
 }

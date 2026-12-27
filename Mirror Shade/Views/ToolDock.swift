@@ -88,10 +88,11 @@ struct ToolDock: View {
     var body: some View {
         VStack(spacing: 4) {
             tools
-            controls
-
-            if !model.handMode {
-                colorBar
+            if model.tiles.active {
+                TileStrip(model: model)
+            } else {
+                controls
+                if !model.handMode { colorBar }
             }
         }
         .padding(6)
@@ -125,6 +126,20 @@ struct ToolDock: View {
 
                 fillTool
 
+                tool(
+                    "square.grid.3x3.fill",
+                    "Tiles",
+                    selected: model.tiles.active
+                ) {
+                    if model.tiles.active {
+                        model.tiles.close()
+                    } else {
+                        model.isPlaying = false
+                        model.referenceEditMode = false
+                        model.selectBrush(.ink)
+                        model.tiles.open()
+                    }
+                }
                 shapeMenu
                 effectsMenu
                 tool("gamecontroller.fill", "Game tools", selected: false) {
@@ -138,7 +153,7 @@ struct ToolDock: View {
                         tool(
                             kind.icon,
                             LocalizedStringKey(kind.rawValue),
-                            selected: !model.handMode
+                            selected: !model.handMode && !model.tiles.active
                                 && model.brush == kind
                         ) {
                             model.selectBrush(kind)

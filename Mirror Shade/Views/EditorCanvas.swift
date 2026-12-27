@@ -42,6 +42,7 @@ struct EditorCanvas: View {
             }
 
             if let point = model.hoverPoint, !model.referenceEditMode,
+                !model.tiles.active,
                 !model.handMode
             {
                 let diameter = max(4, CGFloat(model.brushSize) * scale)
@@ -52,6 +53,13 @@ struct EditorCanvas: View {
                     )
                     .frame(width: diameter, height: diameter)
                     .position(x: point.x * size.width, y: point.y * size.height)
+                    .allowsHitTesting(false)
+                    .zIndex(3)
+            }
+
+            if model.tiles.active && !model.isPlaying {
+                TileGrid(model: model)
+                    .frame(width: size.width, height: size.height)
                     .allowsHitTesting(false)
                     .zIndex(3)
             }
