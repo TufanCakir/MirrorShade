@@ -3,6 +3,21 @@ import SwiftUI
 extension BrushKind {
     fileprivate var effectTitle: LocalizedStringKey {
         switch self {
+        case .drip: "Drips"
+        case .web: "Spiderweb"
+        case .plasma: "Plasma"
+        case .crystal: "Crystals"
+        case .galaxy: "Galaxy"
+        case .bubble: "Bubbles"
+        case .vine: "Vines"
+        case .cable: "Cables"
+        case .explosion: "Explosion"
+        case .specter: "Ghost pen"
+        case .alien: "Alien"
+        case .metal: "Metal"
+        case .mushroom: "Mushrooms"
+        case .stardust: "Stardust"
+        case .brick: "Brickwork"
         case .fire: "Fire"
         case .ice: "Ice"
         case .smoke: "Smoke"
@@ -53,6 +68,7 @@ struct ToolDock: View {
 
     @Bindable var model: EditorViewModel
     @State private var showGameStudio = false
+    @State private var showColors = false
 
     private static let palette: [Color] = [
         .white,
@@ -84,6 +100,10 @@ struct ToolDock: View {
             in: RoundedRectangle(cornerRadius: 16)
         )
         .buttonStyle(.plain)
+        .sheet(isPresented: $showColors) {
+            ColorStudio(model: model)
+                .environment(\.locale, Locale(identifier: model.appLanguage))
+        }
         .sheet(isPresented: $showGameStudio) {
             GameStudio(model: model)
                 .environment(\.locale, Locale(identifier: model.appLanguage))
@@ -185,6 +205,13 @@ struct ToolDock: View {
 
     private var effectsMenu: some View {
         Menu {
+            Menu("Special brushes", systemImage: "sparkles") {
+                effectButtons([
+                    .drip, .web, .plasma, .crystal, .galaxy, .bubble, .vine,
+                    .cable, .explosion, .specter, .alien, .metal, .mushroom,
+                    .stardust, .brick,
+                ])
+            }
             Section("Particle brushes") {
                 effectButtons([.fire, .ice, .smoke, .magic])
             }
@@ -348,6 +375,7 @@ struct ToolDock: View {
 
     private var colorBar: some View {
         HStack(spacing: 6) {
+            iconButton("eyedropper", "Color studio") { showColors = true }
             ColorPicker(
                 "Drawing color",
                 selection: $model.selectedColor,

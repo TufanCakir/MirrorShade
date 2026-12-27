@@ -13,8 +13,18 @@ nonisolated extension BrushKind {
         }
     }
 
+    var isSpecial: Bool {
+        switch self {
+        case .drip, .web, .plasma, .crystal, .galaxy, .bubble, .vine, .cable,
+            .explosion, .specter, .alien, .metal, .mushroom, .stardust, .brick:
+            true
+        default: false
+        }
+    }
+
     var isGameTool: Bool {
-        isMaterial || self == .shape || self == .slime || self == .lightning
+        isSpecial || isMaterial || self == .shape || self == .slime
+            || self == .lightning
             || self == .pixel
     }
 }
@@ -66,6 +76,261 @@ nonisolated enum GameToolRenderer {
         }
     }
 
+    private static func special(
+        _ brush: BrushKind,
+        _ points: [CGPoint],
+        _ w: CGFloat,
+        _ tint: UIColor
+    ) -> [Part] {
+        guard let start = points.first else { return [] }
+        let base = CGMutablePath()
+        let detail = CGMutablePath()
+        let gloss = CGMutablePath()
+        let dark = UIColor(white: 0.09, alpha: 1)
+        var colors: [UIColor] = [tint, dark, .white]
+        var widths: [CGFloat] = [0, 0, 0]
+        if [.plasma, .specter, .metal, .cable, .vine, .galaxy].contains(brush) {
+            base.addLines(between: points)
+            widths[0] = w
+            if points.count == 1 { base.addLine(to: start) }
+        }
+        let spacing =
+            w * (brush == .stardust ? 0.32 : brush == .explosion ? 2 : 1.05)
+        var index = 0
+        func stamp(_ center: CGPoint, angle: CGFloat) {
+            let v = 0.5 + 0.5 * sin(Double(index) * 13.83)
+            let sign: CGFloat = index.isMultiple(of: 2) ? 1 : -1
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: center.x + x * w, y: center.y + y * w)
+            }
+            func dot(
+                _ path: CGMutablePath,
+                _ x: CGFloat,
+                _ y: CGFloat,
+                _ r: CGFloat
+            ) {
+                path.addEllipse(
+                    in: CGRect(
+                        origin: p(x - r, y - r),
+                        size: CGSize(width: 2 * r * w, height: 2 * r * w)
+                    )
+                )
+            }
+            func poly(_ path: CGMutablePath, _ vertices: [CGPoint]) {
+                path.addLines(between: vertices)
+                path.closeSubpath()
+            }
+            switch brush {
+            case .drip:
+                let y = 0.4 + v
+                base.move(to: p(0, -0.5))
+                base.addCurve(
+                    to: p(0, y),
+                    control1: p(-0.2, 0),
+                    control2: p(-0.66, y)
+                )
+                base.addCurve(
+                    to: p(0, -0.5),
+                    control1: p(0.66, y),
+                    control2: p(0.2, 0)
+                )
+                dot(gloss, -0.1, y - 0.18, 0.07)
+            case .web:
+                widths[0] = w * 0.055
+                for n in 0..<8 {
+                    let a = Double(n) * .pi / 4
+                    base.move(to: center)
+                    base.addLine(to: p(cos(a), sin(a)))
+                    for radius in [0.35, 0.65, 0.95] {
+                        base.move(to: p(cos(a) * radius, sin(a) * radius))
+                        base.addQuadCurve(
+                            to: p(
+                                cos(a + .pi / 4) * radius,
+                                sin(a + .pi / 4) * radius
+                            ),
+                            control: p(
+                                cos(a + .pi / 8) * radius * 0.68,
+                                sin(a + .pi / 8) * radius * 0.68
+                            )
+                        )
+                    }
+                }
+            case .crystal:
+                let tip = p(v - 0.5, -1.3)
+                poly(
+                    base,
+                    [
+                        tip, p(0.5, -0.25), p(0.25, 0.5), p(-0.35, 0.45),
+                        p(-0.5, -0.3),
+                    ]
+                )
+                poly(detail, [tip, p(0.5, -0.25), p(0.25, 0.5), center])
+                poly(gloss, [tip, p(-0.5, -0.3), p(-0.15, -0.2)])
+                colors = [
+                    tint, .black.withAlphaComponent(0.35),
+                    .white.withAlphaComponent(0.72),
+                ]
+            case .galaxy, .stardust:
+                if brush == .galaxy {
+                    widths[0] = w * 1.8
+                    colors = [
+                        UIColor(red: 0.13, green: 0.06, blue: 0.29, alpha: 1),
+                        .systemPurple, .white,
+                    ]
+                    dot(detail, 0, sign * v * 0.41, 0.34)
+                } else {
+                    dot(base, 0, sign * v, 0.16)
+                }
+                for n in 1...8 {
+                    let a = CGFloat(index * 9 + n) * 2.4
+                    dot(
+                        gloss,
+                        cos(a) * v,
+                        sin(a) * CGFloat(n) / 8,
+                        0.024 + 0.008 * CGFloat(n)
+                    )
+                }
+            case .bubble:
+                let r = 0.28 + v * 0.32
+                colors = [tint.withAlphaComponent(0.18), tint, .white]
+                widths[1] = w * 0.06
+                dot(base, 0, 0, r)
+                dot(detail, 0, 0, r)
+                dot(gloss, -r * 0.37, -r * 0.45, r * 0.17)
+            case .vine:
+                widths[0] = w * 0.15
+                let a = angle + sign * 1.1
+                let tip = p(cos(a), sin(a))
+                detail.move(to: center)
+                detail.addQuadCurve(
+                    to: tip,
+                    control: p(cos(a + 0.9) * 0.72, sin(a + 0.9) * 0.72)
+                )
+                detail.addQuadCurve(
+                    to: center,
+                    control: p(cos(a - 0.9) * 0.72, sin(a - 0.9) * 0.72)
+                )
+                colors[1] = .systemGreen
+                widths[2] = w * 0.035
+                gloss.move(to: center)
+                gloss.addLine(to: tip)
+            case .explosion:
+                for n in 0..<24 {
+                    let a = CGFloat(n) * .pi / 12
+                    let r =
+                        n.isMultiple(of: 2) ? 1 + 0.32 * sin(a * 5 + v) : 0.52
+                    let tip = p(cos(a) * r, sin(a) * r)
+                    if n == 0 {
+                        base.move(to: tip)
+                    } else {
+                        base.addLine(to: tip)
+                    }
+                }
+                base.closeSubpath()
+                dot(detail, 0, 0, 0.5)
+                dot(gloss, 0, 0, 0.29)
+                colors = [.systemRed, .orange, .yellow]
+            case .alien:
+                dot(base, 0, 0, 0.68)
+                dot(detail, 0, 0, 0.36)
+                dot(gloss, 0, -0.08, 0.15)
+                for n in 0..<6 {
+                    let a = CGFloat(n) * .pi / 3 + v
+                    dot(detail, cos(a) * 0.49, sin(a) * 0.49, 0.06)
+                }
+            case .mushroom:
+                base.addRoundedRect(
+                    in: CGRect(
+                        origin: p(-0.14, 0),
+                        size: CGSize(width: w * 0.28, height: w * 0.68)
+                    ),
+                    cornerWidth: w * 0.12,
+                    cornerHeight: w * 0.12
+                )
+                detail.move(to: p(-0.57, 0.1))
+                detail.addCurve(
+                    to: p(0.57, 0.1),
+                    control1: p(-0.5, -0.9),
+                    control2: p(0.5, -0.9)
+                )
+                detail.closeSubpath()
+                colors = [.systemYellow, tint, .white]
+                dot(gloss, -0.18, -0.24, 0.11)
+                dot(gloss, 0.21, -0.12, 0.08)
+            case .brick:
+                let rect = CGRect(
+                    origin: p(-0.525, -0.32),
+                    size: CGSize(width: w * 1.05, height: w * 0.64)
+                )
+                base.addRect(rect)
+                detail.addRect(rect.insetBy(dx: w * 0.045, dy: w * 0.045))
+                colors = [dark, tint, .white.withAlphaComponent(0.4)]
+                widths[2] = w * 0.05
+                gloss.move(to: p(-0.4, -0.21))
+                gloss.addLine(to: p(0.4, -0.21))
+            case .plasma, .specter, .metal, .cable:
+                if brush == .plasma || brush == .specter {
+                    colors = [
+                        tint.withAlphaComponent(0.2),
+                        tint.withAlphaComponent(0.7), .white,
+                    ]
+                    widths = [w * 1.45, w * 0.68, w * 0.13]
+                    dot(gloss, 0, sign * v * 0.6, 0.04)
+                } else {
+                    colors = [
+                        dark, brush == .metal ? .gray : tint,
+                        .white.withAlphaComponent(0.8),
+                    ]
+                    widths = [w, w * 0.8, w * 0.13]
+                    if brush == .cable {
+                        gloss.move(to: p(-sin(angle) * 0.42, cos(angle) * 0.42))
+                        gloss.addLine(
+                            to: p(sin(angle) * 0.42, -cos(angle) * 0.42)
+                        )
+                    }
+                }
+            default: break
+            }
+            index += 1
+        }
+        stamp(start, angle: 0)
+        var next = spacing
+        for (a, b) in zip(points, points.dropFirst()) {
+            let dx = b.x - a.x
+            let dy = b.y - a.y
+            let length = hypot(dx, dy)
+            guard length > 0 else { continue }
+            while next <= length {
+                stamp(
+                    CGPoint(
+                        x: a.x + dx * next / length,
+                        y: a.y + dy * next / length
+                    ),
+                    angle: atan2(dy, dx)
+                )
+                next += spacing
+            }
+            next -= length
+        }
+        if [.plasma, .specter, .metal, .cable].contains(brush) {
+            detail.addLines(between: points)
+            gloss.addLines(
+                between: points.enumerated().map { n, p in
+                    let offset =
+                        brush == .plasma
+                        ? sin(CGFloat(n) * 1.6) * 0.21
+                        : brush == .specter ? 0.35 : -0.21
+                    return CGPoint(x: p.x, y: p.y + offset * w)
+                }
+            )
+            if brush == .specter { colors[1] = .cyan.withAlphaComponent(0.38) }
+        }
+        let paths = [base, detail, gloss]
+        return paths.indices.map {
+            Part(path: paths[$0], width: widths[$0], color: colors[$0])
+        }
+    }
+
     private static func parts(_ stroke: Stroke, size: CGSize) -> [Part] {
         let points = stroke.points.map {
             CGPoint(x: $0.x * size.width, y: $0.y * size.height)
@@ -73,6 +338,9 @@ nonisolated enum GameToolRenderer {
         guard let start = points.first, let end = points.last else { return [] }
         let width = max(0.1, stroke.width * size.width)
         let color = stroke.color.uiColor.withAlphaComponent(1)
+        if stroke.brush.isSpecial {
+            return special(stroke.brush, points, width, color)
+        }
         if stroke.brush.isMaterial {
             return material(
                 stroke.brush,

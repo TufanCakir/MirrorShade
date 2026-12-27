@@ -8,7 +8,7 @@ nonisolated struct SpriteHitbox: Codable, Equatable, Identifiable {
 }
 
 nonisolated enum StudioMode: CaseIterable {
-    case animation, variants, shadow, tiles, hitboxes
+    case animation, skins, particles, rig, variants, shadow, tiles, hitboxes
 }
 
 nonisolated enum SpriteMotion: String, CaseIterable {
@@ -21,6 +21,11 @@ nonisolated enum SpriteMotion: String, CaseIterable {
 
 nonisolated struct StudioOptions: Equatable {
     var mode = StudioMode.animation
+    var skin = SkinStyle.inferno
+    var rarity = Rarity.common
+    var rig = SpriteRig()
+    var particle = ParticleStyle.fire
+    var emitter = CGPoint(x: 0.5, y: 0.78)
     var motion = SpriteMotion.idle
     var count = 8
     var variants = 4
@@ -33,7 +38,7 @@ nonisolated struct StudioOptions: Equatable {
     var phase = 0.25
     var total: Int {
         switch mode {
-        case .animation: count
+        case .animation, .particles, .rig: count
         case .variants: variants
         case .tiles: tileCount
         default: 1
@@ -53,7 +58,10 @@ nonisolated struct GameStudioEngine {
         try Task.checkCancellation()
         var source = try engine.raster(strokes, layers: engine.visible)
         let bounds = try artworkBounds(source)
-        guard !bounds.isNull || options.mode == .hitboxes else {
+        guard
+            !bounds.isNull || options.mode == .hitboxes
+                || options.mode == .particles
+        else {
             throw StudioError.empty
         }
         let count = preview && options.mode != .tiles ? 1 : options.total
@@ -67,6 +75,23 @@ nonisolated struct GameStudioEngine {
             let phase = preview ? options.phase : Double(n) / Double(count)
             let data = try autoreleasepool {
                 switch options.mode {
+                case .skins:
+                    var pixels = try skinPixels(source)
+                    return try engine.encode(&pixels)
+                case .particles:
+                    var pixels = try particlePixels(source, phase: phase)
+                    return try engine.encode(&pixels)
+                case .rig:
+                    var grid = WarpState(original: Data(), sourceIDs: [])
+                    try rigPose(&grid, phase: phase)
+                    if grid.offsets.allSatisfy({ $0 == .zero }) {
+                        return try engine.encode(&source)
+                    }
+                    return try engine.warpImage(
+                        source,
+                        state: grid,
+                        crisp: false
+                    )
                 case .animation:
                     var state = WarpState(original: Data(), sourceIDs: [])
                     try pose(&state, bounds: bounds, phase: phase)

@@ -52,6 +52,21 @@ extension EditorViewModel {
                 tagID = tag.id
             }
         }
+        if options.mode == .particles || options.mode == .rig {
+            let name =
+                options.mode == .rig
+                ? String(
+                    localized: "Bone animation",
+                    locale: Locale(identifier: appLanguage)
+                )
+                : String(
+                    localized: "Animated particles",
+                    locale: Locale(identifier: appLanguage)
+                )
+            let tag = AnimationTag(name: name, colorHex: "#BF5AF2")
+            tags.append(tag)
+            tagID = tag.id
+        }
         if options.mode == .tiles {
             let tag = AnimationTag(
                 name: String(
@@ -84,7 +99,11 @@ extension EditorViewModel {
                 ),
                 strokes: kept + [raster],
                 tagID: tagID,
-                hitboxes: current.hitboxes
+                hitboxes: current.hitboxes,
+                skin: options.mode == .skins
+                    ? SkinInfo(style: options.skin, rarity: options.rarity)
+                    : current.skin,
+                skeleton: options.mode == .rig ? options.rig : current.skeleton
             )
         }
         frames.insert(contentsOf: generated, at: currentFrameIndex + 1)

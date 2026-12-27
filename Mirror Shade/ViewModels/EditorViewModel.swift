@@ -142,8 +142,16 @@ final class EditorViewModel {
             cancelFill()
         }
     }
+    var recentColors =
+        UserDefaults.standard.stringArray(forKey: "recentColors") ?? []
     var selectedColor: Color = .black {
-        didSet { cancelFill() }
+        didSet {
+            cancelFill()
+            let hex = selectedColor.hexString
+            guard recentColors.first != hex else { return }
+            recentColors = [hex] + recentColors.filter { $0 != hex }.prefix(15)
+            UserDefaults.standard.set(recentColors, forKey: "recentColors")
+        }
     }
     var brushSize: Double = 18  // px, bezogen auf Canvas-Breite
     var opacity: Double = 1
@@ -174,6 +182,7 @@ final class EditorViewModel {
         let urls: [URL]
     }
 
+    var packingAssets = false
     var shareRequest: ShareRequest?
     var exportErrorMessage: LocalizedStringKey = "Export failed"
     var showExportError = false

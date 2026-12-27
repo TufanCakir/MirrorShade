@@ -131,8 +131,16 @@ struct EditorHeader: View {
         Menu {
             imageExports
             animationExports
+            Button("Game asset pack (ZIP)", systemImage: "archivebox") {
+                model.exportAssetPack()
+            }
+            .disabled(model.packingAssets)
         } label: {
-            icon("square.and.arrow.up", highlighted: true)
+            if model.packingAssets {
+                ProgressView().frame(width: 44, height: 44)
+            } else {
+                icon("square.and.arrow.up", highlighted: true)
+            }
         }
         .accessibilityLabel("Export")
         .help("Export")

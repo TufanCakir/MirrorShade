@@ -107,7 +107,9 @@ extension EditorViewModel {
                 ? (frames.indices.contains(currentFrameIndex)
                     ? frames[currentFrameIndex].tagID : selectedTagID)
                 : selectedTagID,
-            hitboxes: duplicate ? frames[currentFrameIndex].hitboxes : nil
+            hitboxes: duplicate ? frames[currentFrameIndex].hitboxes : nil,
+            skin: duplicate ? frames[currentFrameIndex].skin : nil,
+            skeleton: duplicate ? frames[currentFrameIndex].skeleton : nil
         )
         frames.insert(newFrame, at: currentFrameIndex + 1)
         currentFrameIndex += 1

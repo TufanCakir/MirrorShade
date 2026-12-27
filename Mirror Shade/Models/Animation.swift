@@ -7,6 +7,8 @@ nonisolated struct AnimationFrame: Identifiable, Codable, Equatable {
 
     var tagID: UUID?
     var hitboxes: [SpriteHitbox]?
+    var skin: SkinInfo?
+    var skeleton: SpriteRig?
 }
 
 nonisolated struct AnimationTag: Identifiable, Codable, Equatable {
