@@ -93,6 +93,88 @@ nonisolated struct GameAssetPack {
     let side: CanvasSide
     let layers: Set<LayerKind>
 
+    var removeWhite = false
+
+    // Normalize the channel order before scanning. Keep even the faintest nonzero alpha.
+    private func prepare(_ frame: AnimationFrame, at url: URL) throws -> CGRect
+    {
+        let image = DrawingRenderer.image(
+            strokes: frame.strokes,
+            side: side,
+            canvasWidth: width,
+            canvasHeight: height,
+            whiteBackground: false,
+            visibleLayers: layers
+        )
+        guard let source = image.cgImage,
+            let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)
+                    ?? CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                    | CGBitmapInfo.byteOrder32Big.rawValue
+            ),
+            let data = context.data
+        else { throw CocoaError(.fileWriteUnknown) }
+        let full = CGRect(x: 0, y: 0, width: width, height: height)
+        context.draw(source, in: full)
+        let pixels = data.assumingMemoryBound(to: UInt32.self)
+        if removeWhite {
+            // Flood only exact opaque white connected to the outside.
+            var stack: [Int] = []
+            func visit(_ i: Int) {
+                guard pixels[i] == UInt32.max else { return }
+                pixels[i] = 0
+                stack.append(i)
+            }
+            for x in 0..<width {
+                visit(x)
+                visit((height - 1) * width + x)
+            }
+            for y in 0..<height {
+                visit(y * width)
+                visit(y * width + width - 1)
+            }
+            while let i = stack.popLast() {
+                if i % width > 0 { visit(i - 1) }
+                if i % width < width - 1 { visit(i + 1) }
+                if i >= width { visit(i - width) }
+                if i < width * (height - 1) { visit(i + width) }
+            }
+        }
+        var left = width
+        var right = -1
+        var top = height
+        var bottom = -1
+        for y in 0..<height {
+            let row = pixels.advanced(by: y * width)
+            var x = 0
+            while x < width && row[x] == 0 { x += 1 }
+            if x == width { continue }
+            left = min(left, x)
+            top = min(top, y)
+            bottom = y
+            x = width - 1
+            while x > right && row[x] == 0 { x -= 1 }
+            right = max(right, x)
+        }
+        guard let raster = context.makeImage(),
+            let png = UIImage(cgImage: raster).pngData()
+        else { throw CocoaError(.fileWriteUnknown) }
+        try png.write(to: url)
+        guard right >= left else { return .null }
+        return CGRect(
+            x: left,
+            y: top,
+            width: right - left + 1,
+            height: bottom - top + 1
+        )
+    }
+
     struct Item: Encodable {
         let index: Int
         let name: String
@@ -109,9 +191,10 @@ nonisolated struct GameAssetPack {
     }
     struct Manifest: Encodable {
         let canvasWidth, canvasHeight: Int
+        let frameWidth, frameHeight, offsetX, offsetY: Int
         let side: String
         let coordinates =
-            "Top left. Atlas positions in pixels. Hitboxes and joints normalized to frame size."
+            "Top left. Atlas positions in pixels. Hitboxes and joints normalized to original canvas. Subtract offsetX/Y after converting to pixels."
         let frames: [Item]
     }
 
@@ -127,6 +210,31 @@ nonisolated struct GameAssetPack {
             name + "-" + side.fileSuffix + ".zip"
         )
         do {
+            guard !frames.isEmpty, self.width > 0, self.height > 0 else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            // One crop for the entire timeline keeps pivots stable across clips.
+            let staging = folder.appendingPathComponent("staging")
+            try FileManager.default.createDirectory(
+                at: staging,
+                withIntermediateDirectories: true
+            )
+            defer { try? FileManager.default.removeItem(at: staging) }
+            var bounds = CGRect.null
+            for (index, frame) in frames.enumerated() {
+                try Task.checkCancellation()
+                let rect = try autoreleasepool {
+                    try prepare(
+                        frame,
+                        at: staging.appendingPathComponent(String(index))
+                    )
+                }
+                bounds = bounds.union(rect)
+            }
+            let crop =
+                bounds.isNull ? CGRect(x: 0, y: 0, width: 1, height: 1) : bounds
+            let width = Int(crop.width)
+            let height = Int(crop.height)
             let archive = try AssetArchive(url)
             var items: [Item] = []
             let columns = max(
@@ -143,6 +251,7 @@ nonisolated struct GameAssetPack {
                     let atlasName = "atlas-\(first/pageSize).png"
                     let format = UIGraphicsImageRendererFormat()
                     format.scale = 1
+                    format.opaque = false
                     format.preferredRange = .standard
                     let renderer = UIGraphicsImageRenderer(
                         size: CGSize(
@@ -170,14 +279,18 @@ nonisolated struct GameAssetPack {
                                         group,
                                         i
                                     )
-                                    let image = DrawingRenderer.image(
-                                        strokes: frame.strokes,
-                                        side: side,
-                                        canvasWidth: width,
-                                        canvasHeight: height,
-                                        whiteBackground: false,
-                                        visibleLayers: layers
+                                    let source = staging.appendingPathComponent(
+                                        String(i)
                                     )
+                                    guard
+                                        let cg = UIImage(
+                                            contentsOfFile: source.path
+                                        )?.cgImage,
+                                        let trimmed = cg.cropping(to: crop)
+                                    else {
+                                        throw CocoaError(.fileReadCorruptFile)
+                                    }
+                                    let image = UIImage(cgImage: trimmed)
                                     guard let png = image.pngData() else {
                                         throw CocoaError(.fileWriteUnknown)
                                     }
@@ -226,8 +339,12 @@ nonisolated struct GameAssetPack {
                 .prettyPrinted, .sortedKeys, .withoutEscapingSlashes,
             ]
             let manifest = Manifest(
-                canvasWidth: width,
-                canvasHeight: height,
+                canvasWidth: self.width,
+                canvasHeight: self.height,
+                frameWidth: width,
+                frameHeight: height,
+                offsetX: Int(crop.minX),
+                offsetY: Int(crop.minY),
                 side: side.fileSuffix,
                 frames: items
             )
@@ -258,7 +375,7 @@ nonisolated struct GameAssetPack {
 }
 
 extension EditorViewModel {
-    func exportAssetPack() {
+    func exportAssetPack(removeWhite: Bool = false) {
         guard !packingAssets else { return }
         let pack = GameAssetPack(
             name: safeProjectName,
@@ -268,7 +385,8 @@ extension EditorViewModel {
             height: canvasHeight,
             fps: fps,
             side: side,
-            layers: visibleLayers
+            layers: visibleLayers,
+            removeWhite: removeWhite
         )
         packingAssets = true
         Task {

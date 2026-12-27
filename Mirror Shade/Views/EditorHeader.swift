@@ -135,6 +135,10 @@ struct EditorHeader: View {
                 model.exportAssetPack()
             }
             .disabled(model.packingAssets)
+            Button("ZIP without white background", systemImage: "eraser") {
+                model.exportAssetPack(removeWhite: true)
+            }
+            .disabled(model.packingAssets)
         } label: {
             if model.packingAssets {
                 ProgressView().frame(width: 44, height: 44)

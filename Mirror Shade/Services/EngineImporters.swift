@@ -13,8 +13,14 @@ nonisolated enum EngineImporters {
         normalized coordinates. Multiply by canvasWidth and canvasHeight for pixels.
 
         SpriteKit (iOS)
-        Add MirrorShadeClip.swift to your target. Keep the frames folder and manifest.json
-        together. Pass the extracted folder URL and a tag name to MirrorShadeClip.action.
+        Add Model.swift, ModelView.swift and View.swift to an iOS app target.
+        Copy manifest.json and the frames folder into the app bundle root (keep folder structure).
+        Open View.swift in Xcode and run the preview. MirrorShadeView(tag: "Walk")
+        plays a named clip. With no tag the first frame's clip plays.
+        For external files pass MirrorShadeView(folder: extractedFolderURL).
+        The indigo preview background demonstrates transparency and is not in the PNGs.
+        Atlas rectangles use x, y, frameWidth and frameHeight. All frames share one crop.
+        Position each frame at offsetX, offsetY on the original canvas (top left).
 
         Godot 4
         Copy frames, manifest.json and mirror_shade.gd together into your project.
@@ -28,33 +34,105 @@ nonisolated enum EngineImporters {
 
         The adapters play frame images. Use manifest.json for gameplay and collision data.
         """,
-        "MirrorShadeClip.swift": """
+        "Model.swift": """
         import Foundation
-        import SpriteKit
-        import UIKit
 
-        enum MirrorShadeClip {
+        struct SpritePack: Decodable {
             struct Entry: Decodable {
-                let file: String
+                let file, atlas: String
+                let x, y: Int
                 let tag: String?
                 let fps: Double
                 let loop, pingPong: Bool
             }
-            struct Pack: Decodable { let frames: [Entry] }
+            let canvasWidth, canvasHeight, frameWidth, frameHeight, offsetX, offsetY: Int
+            let frames: [Entry]
+        }
+        """,
+        "ModelView.swift": """
+        import SpriteKit
+        import UIKit
 
-            @MainActor static func action(folder: URL, tag: String?) throws -> SKAction? {
+        @MainActor
+        enum MirrorShadeClip {
+            static func load(folder: URL) throws -> SpritePack {
                 let json = try Data(contentsOf: folder.appendingPathComponent("manifest.json"))
-                let entries = try JSONDecoder().decode(Pack.self, from: json).frames.filter { $0.tag == tag }
+                return try JSONDecoder().decode(SpritePack.self, from: json)
+            }
+
+            static func action(folder: URL, tag: String?) throws -> SKAction? {
+                let entries = try load(folder: folder).frames.filter { $0.tag == tag }
                 guard let first = entries.first else { return nil }
                 var frames = try entries.map { entry -> SKTexture in
-                    guard let image = UIImage(contentsOfFile: folder.appendingPathComponent(entry.file).path)
+                    let url = folder.appendingPathComponent(entry.file)
+                    guard let image = UIImage(contentsOfFile: url.path)
+                        ?? UIImage(contentsOfFile: folder.appendingPathComponent(url.lastPathComponent).path)
                     else { throw CocoaError(.fileReadCorruptFile) }
-                    return SKTexture(image: image)
+                    let texture = SKTexture(image: image)
+                    texture.filteringMode = .nearest
+                    return texture
                 }
                 if first.pingPong { frames += frames.dropFirst().dropLast().reversed() }
                 let clip = SKAction.animate(with: frames, timePerFrame: 1 / max(1, first.fps))
                 return first.loop ? SKAction.repeatForever(clip) : clip
             }
+
+            static func scene(folder: URL, tag: String?) throws -> SKScene {
+                let pack = try load(folder: folder)
+                guard let first = pack.frames.first,
+                      let clip = try action(folder: folder, tag: tag ?? first.tag)
+                else { throw CocoaError(.fileReadCorruptFile) }
+                let size = CGSize(width: pack.canvasWidth, height: pack.canvasHeight)
+                let scene = SKScene(size: size)
+                scene.scaleMode = .aspectFit
+                scene.backgroundColor = .clear
+                let node = SKSpriteNode()
+                node.color = .clear
+                node.size = CGSize(width: pack.frameWidth, height: pack.frameHeight)
+                node.position = CGPoint(x: CGFloat(pack.offsetX) + node.size.width / 2,
+                                        y: size.height - CGFloat(pack.offsetY) - node.size.height / 2)
+                scene.addChild(node)
+                node.run(clip)
+                return scene
+            }
+        }
+        """,
+        "View.swift": """
+        import SwiftUI
+        import SpriteKit
+
+        struct MirrorShadeView: View {
+            var folder: URL? = Bundle.main.url(forResource: "manifest", withExtension: "json")?.deletingLastPathComponent()
+            var tag: String? = nil
+            @State private var scene: SKScene?
+            @State private var failed = false
+
+            var body: some View {
+                Group {
+                    if let scene {
+                        SpriteView(scene: scene, options: [.allowsTransparency])
+                    } else if failed {
+                        Text("Check manifest.json, frame files and clip name.")
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .task(id: [folder?.path, tag]) {
+                    do {
+                        guard let folder else { throw CocoaError(.fileNoSuchFile) }
+                        scene = try MirrorShadeClip.scene(folder: folder, tag: tag)
+                        failed = false
+                    } catch {
+                        scene = nil
+                        failed = true
+                    }
+                }
+            }
+        }
+
+        #Preview {
+            MirrorShadeView()
+                .background(Color.indigo.gradient)
         }
         """,
         "mirror_shade.gd": """
