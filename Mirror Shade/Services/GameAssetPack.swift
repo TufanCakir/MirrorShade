@@ -74,10 +74,7 @@ private nonisolated final class AssetArchive {
         try output.close()
     }
 }
-nonisolated
-
-    extension Data
-{
+nonisolated extension Data {
     fileprivate mutating func number<T: FixedWidthInteger>(_ value: T) {
         Swift.withUnsafeBytes(of: value.littleEndian) { append(contentsOf: $0) }
     }
@@ -524,7 +521,7 @@ extension GameAssetPack {
             extension \(symbol) {
                 @MainActor static func scene(
                     tag: String? = nil,
-                    spriteSize: CGSize = CGSize(width: \\(crop.width), height: \\(crop.height)),
+                    spriteSize: CGSize = CGSize(width: \(crop.width), height: \(crop.height)),
                     spriteScale: CGFloat = 1.0,
                     sceneBackgroundColor: UIColor = .clear,
                     isPlaying: Bool = true,
@@ -532,7 +529,7 @@ extension GameAssetPack {
                     groundHeight: CGFloat = 40,
                     groundColor: UIColor = .darkGray
                 ) -> SKScene? {
-                    let atlas = SKTextureAtlas(named: "\\(atlas)")
+                    let atlas = SKTextureAtlas(named: "\(atlas)")
                     let names = Set(atlas.textureNames)
                     // Fallback auf den ersten Tag mit Namen, damit nicht nur ein untagged-Frame landet.
                     let selected = tag ?? frames.first(where: { $0.tag != nil })?.tag ?? frames.first?.tag
@@ -549,37 +546,37 @@ extension GameAssetPack {
                     }
                     if first.pingPong { textures += textures.dropFirst().dropLast().reversed() }
 
-                    let scene = SKScene(size: CGSize(width: \\(width), height: \\(height)))
+                    let scene = SKScene(size: CGSize(width: \(width), height: \(height)))
                     scene.scaleMode = .aspectFit
                     scene.backgroundColor = sceneBackgroundColor
 
                     if showGround {
                         let ground = SKSpriteNode(
                             color: groundColor,
-                            size: CGSize(width: \\(width), height: max(1, groundHeight))
+                            size: CGSize(width: \(width), height: max(1, groundHeight))
                         )
                         ground.name = "ground"
                         ground.anchorPoint = CGPoint(x: 0.5, y: 0)
-                        ground.position = CGPoint(x: \\(width) / 2, y: 0)
+                        ground.position = CGPoint(x: \(CGFloat(width) / 2), y: 0)
                         scene.addChild(ground)
                     }
 
-                 let node = SKSpriteNode(texture: textures.first)
-                 node.name = "sprite"
-                 node.size = spriteSize
-                 node.setScale(spriteScale)
-                 node.position = CGPoint(
-                     x: \(crop.midX),
-                     y: \(CGFloat(height) - crop.midY)
-                 )
+                    let node = SKSpriteNode(texture: textures.first)
+                    node.name = "sprite"
+                    node.size = spriteSize
+                    node.setScale(spriteScale)
+                    node.position = CGPoint(
+                        x: \(crop.midX),
+                        y: \(CGFloat(height) - crop.midY)
+                    )
 
-                 // Keep the sprite aligned with the ground.
-                 if showGround {
-                     node.anchorPoint = CGPoint(x: 0.5, y: 0)
-                     node.position.y = max(1, groundHeight)
-                 }
+                    // Keep the sprite aligned with the ground.
+                    if showGround {
+                        node.anchorPoint = CGPoint(x: 0.5, y: 0)
+                        node.position.y = max(1, groundHeight)
+                    }
 
-                 scene.addChild(node)
+                    scene.addChild(node)
 
                     let action = SKAction.animate(with: textures, timePerFrame: 1 / max(1, first.fps))
                     node.run(first.loop ? .repeatForever(action) : action, withKey: "anim")
@@ -602,11 +599,11 @@ extension GameAssetPack {
 
                 // Skalierung (1.0 = Originalgroesse) und Clip-Auswahl
                 var spriteScale: CGFloat = 1.0
-              var selectedTag: String? = \(defaultTag)
+                var selectedTag: String? = \(defaultTag)
 
                 // Getrennte Groessen fuer SpriteView und Sprite
                 var viewSize: CGSize = CGSize(width: 320, height: 320)
-                var spriteSize: CGSize = CGSize(width: \\(crop.width), height: \\(crop.height))
+                var spriteSize: CGSize = CGSize(width: \(crop.width), height: \(crop.height))
 
                 // Hintergrundfarben (SwiftUI-Container & SpriteKit-Szene)
                 var backgroundColor: Color = .indigo
@@ -623,18 +620,18 @@ extension GameAssetPack {
             import SwiftUI
             import SpriteKit
 
-            struct \\(symbol)View: View {
+            struct \(symbol)View: View {
                 // MARK: - Starter-Konfiguration
-                @State private var viewModel: \\(symbol)ViewModel
+                @State private var viewModel: \(symbol)ViewModel
                 @State private var scene: SKScene?
 
                 private var showDebugControls: Bool
 
-             init(
+                init(
                     tag: String? = \(defaultTag),
                     isPlaying: Bool = true,
                     viewSize: CGSize = CGSize(width: 320, height: 320),
-                    spriteSize: CGSize = CGSize(width: \\(crop.width), height: \\(crop.height)),
+                    spriteSize: CGSize = CGSize(width: \(crop.width), height: \(crop.height)),
                     spriteScale: CGFloat = 1.0,
                     backgroundColor: Color = .indigo,
                     sceneBackgroundColor: UIColor = .clear,
@@ -643,7 +640,7 @@ extension GameAssetPack {
                     groundColor: UIColor = .darkGray,
                     showDebugControls: Bool = true
                 ) {
-                    let vm = \\(symbol)ViewModel()
+                    let vm = \(symbol)ViewModel()
                     vm.selectedTag = tag
                     vm.isAnimationEnabled = isPlaying
                     vm.viewSize = viewSize
@@ -689,7 +686,7 @@ extension GameAssetPack {
 
                                     Picker("Clip", selection: $viewModel.selectedTag) {
                                         Text("Auto").tag(String?.none)
-                                        ForEach(\\(symbol).availableTags, id: \\\\.self) { tag in
+                                        ForEach(\(symbol).availableTags, id: \\.self) { tag in
                                             Text(tag).tag(Optional(tag))
                                         }
                                     }
@@ -737,7 +734,7 @@ extension GameAssetPack {
 
                 // MARK: - Helper
                 private func rebuildScene() {
-                    scene = \\(symbol).scene(
+                    scene = \(symbol).scene(
                         tag: viewModel.selectedTag,
                         spriteSize: viewModel.spriteSize,
                         spriteScale: viewModel.spriteScale,
@@ -751,7 +748,7 @@ extension GameAssetPack {
             }
 
             #Preview {
-                \\(symbol)View()
+                \(symbol)View()
             }
             """
 
