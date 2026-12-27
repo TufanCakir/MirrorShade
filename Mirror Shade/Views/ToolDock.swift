@@ -1,8 +1,58 @@
 import SwiftUI
 
+extension BrushKind {
+    fileprivate var effectTitle: LocalizedStringKey {
+        switch self {
+        case .fire: "Fire"
+        case .ice: "Ice"
+        case .smoke: "Smoke"
+        case .magic: "Magic"
+        case .grass: "Grass"
+        case .stone: "Stone"
+        case .lava: "Lava"
+        case .fur: "Fur"
+        case .slime: "Slime"
+        case .lightning: "Lightning"
+        case .pixel: "Pixel pen"
+        default: "Effect brushes"
+        }
+    }
+}
+
+extension GameShape {
+    fileprivate var title: LocalizedStringKey {
+        switch self {
+        case .triangle: "Triangle"
+        case .circle: "Circle"
+        case .ellipse: "Ellipse"
+        case .square: "Square"
+        case .rectangle: "Rectangle"
+        case .capsule: "Capsule"
+        case .diamond: "Diamond"
+        case .pentagon: "Pentagon"
+        case .hexagon: "Hexagon"
+        case .octagon: "Octagon"
+        case .star: "Star"
+        case .heart: "Heart"
+        case .cylinder: "Cylinder"
+        case .arrow: "Arrow"
+        }
+    }
+
+    fileprivate var symbol: String {
+        switch self {
+        case .ellipse: "oval"
+        case .cylinder: "cylinder"
+        case .arrow: "arrow.up.right"
+        default: rawValue
+        }
+    }
+}
+
 struct ToolDock: View {
 
     @Bindable var model: EditorViewModel
+    @State private var showGameStudio = false
 
     private static let palette: [Color] = [
         .white,
@@ -34,6 +84,10 @@ struct ToolDock: View {
             in: RoundedRectangle(cornerRadius: 16)
         )
         .buttonStyle(.plain)
+        .sheet(isPresented: $showGameStudio) {
+            GameStudio(model: model)
+                .environment(\.locale, Locale(identifier: model.appLanguage))
+        }
     }
 
     // MARK: - Tools
@@ -51,8 +105,16 @@ struct ToolDock: View {
 
                 fillTool
 
+                shapeMenu
+                effectsMenu
+                tool("gamecontroller.fill", "Game tools", selected: false) {
+                    model.cancelFill()
+                    model.isPlaying = false
+                    showGameStudio = true
+                }
+
                 ForEach(BrushKind.allCases) { kind in
-                    if kind != .fill {
+                    if kind != .fill && !kind.isGameTool {
                         tool(
                             kind.icon,
                             LocalizedStringKey(kind.rawValue),
@@ -86,6 +148,89 @@ struct ToolDock: View {
                 }
             }
         }
+    }
+
+    private var shapeMenu: some View {
+        Menu {
+            Toggle("Solid shape", isOn: $model.solidShape)
+            Divider()
+            ForEach(GameShape.allCases, id: \.self) { shape in
+                Button {
+                    model.selectedShape = shape
+                    model.selectBrush(.shape)
+                } label: {
+                    Label(shape.title, systemImage: shape.symbol)
+                }
+            }
+        } label: {
+            menuLabel(
+                model.selectedShape.symbol,
+                model.selectedShape.title,
+                active: model.brush == .shape && !model.handMode,
+                fallback: "square.on.circle"
+            )
+        }
+        .accessibilityLabel("Shapes")
+    }
+
+    private func effectButtons(_ kinds: [BrushKind]) -> some View {
+        ForEach(kinds) { kind in
+            Button {
+                model.selectBrush(kind)
+            } label: {
+                Label(kind.effectTitle, systemImage: kind.icon)
+            }
+        }
+    }
+
+    private var effectsMenu: some View {
+        Menu {
+            Section("Particle brushes") {
+                effectButtons([.fire, .ice, .smoke, .magic])
+            }
+            Section("Texture brushes") {
+                effectButtons([.grass, .stone, .lava, .fur])
+            }
+            Divider()
+            ForEach([BrushKind.slime, .lightning, .pixel], id: \.self) { kind in
+                Button {
+                    model.selectBrush(kind)
+                } label: {
+                    Label(kind.effectTitle, systemImage: kind.icon)
+                }
+            }
+        } label: {
+            menuLabel(
+                model.brush.icon,
+                model.brush.effectTitle,
+                active: model.brush.isGameTool && model.brush != .shape
+                    && !model.handMode,
+                fallback: "wand.and.stars"
+            )
+        }
+        .accessibilityLabel("Effect brushes")
+    }
+
+    private func menuLabel(
+        _ icon: String,
+        _ title: LocalizedStringKey,
+        active: Bool,
+        fallback: String
+    ) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: active ? icon : fallback)
+            if active { Text(title).font(.caption.bold()).fixedSize() }
+            Image(systemName: "chevron.down").font(.caption2)
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 38)
+        .foregroundStyle(
+            active ? MirrorShadeTheme.background : MirrorShadeTheme.text
+        )
+        .background(
+            active ? MirrorShadeTheme.highlight : MirrorShadeTheme.button,
+            in: RoundedRectangle(cornerRadius: 11)
+        )
     }
 
     // MARK: - Fill
@@ -137,9 +282,16 @@ struct ToolDock: View {
     private var brushControls: some View {
         VStack(spacing: 2) {
             HStack(spacing: 8) {
-                Image(systemName: "circle.dotted")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                if model.brush == .shape {
+                    Toggle("Solid shape", isOn: $model.solidShape)
+                        .toggleStyle(.button)
+                        .font(.caption)
+                        .fixedSize()
+                } else {
+                    Image(systemName: "circle.dotted")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
 
                 Slider(
                     value: $model.brushSize,

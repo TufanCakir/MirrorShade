@@ -97,6 +97,61 @@ nonisolated struct FillMask {
         if radius > 0 { try adjust(by: radius, feather: 0) }
     }
 
+    private var touchesBorder: Bool {
+        guard width > 0, height > 0 else { return false }
+        if pixels.prefix(width).contains(255)
+            || pixels.suffix(width).contains(255)
+        {
+            return true
+        }
+        return (0..<height).contains { y in
+            pixels[y * width] == 255 || pixels[(y + 1) * width - 1] == 255
+        }
+    }
+
+    // Only seal one-pixel breaks when the original fill escaped to the border
+    // and the new selection encloses the seed. Keep deliberate open areas intact.
+    mutating func sealHairlineGaps(at seed: Int, rgba: [UInt8]) throws {
+        guard width > 2, height > 2, touchesBorder,
+            seed >= width, seed < pixels.count - width,
+            seed % width > 0, seed % width < width - 1
+        else { return }
+        var candidate = self
+        var changed = false
+        for y in 1..<(height - 1) {
+            try Task.checkCancellation()
+            for x in 1..<(width - 1) {
+                let i = y * width + x
+                guard pixels[i] == 255, i != seed else { continue }
+                let horizontal =
+                    rgba[(i - 1) * 4 + 3] >= 128 && rgba[(i + 1) * 4 + 3] >= 128
+                let vertical =
+                    rgba[(i - width) * 4 + 3] >= 128
+                    && rgba[(i + width) * 4 + 3] >= 128
+                if horizontal || vertical {
+                    candidate.pixels[i] = 0
+                    changed = true
+                }
+            }
+        }
+        guard changed else { return }
+        try candidate.connected(to: seed, gap: 0)
+        guard !candidate.touchesBorder else { return }
+        // Restore the gap pixel on the inside without crossing the barrier.
+        for i in pixels.indices
+        where pixels[i] == 255 && candidate.pixels[i] == 0 {
+            if (i % width > 0 && candidate.pixels[i - 1] == 255)
+                || (i % width < width - 1 && candidate.pixels[i + 1] == 255)
+                || (i >= width && candidate.pixels[i - width] == 255)
+                || (i + width < pixels.count
+                    && candidate.pixels[i + width] == 255)
+            {
+                candidate.pixels[i] = 254
+            }
+        }
+        pixels = candidate.pixels.map { $0 == 254 ? 255 : $0 }
+    }
+
     enum MaskError: Error { case nearEdge, allocation }
 
     // Two-pass 3–4 chamfer transform. Holes count as boundaries too.

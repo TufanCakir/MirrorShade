@@ -131,6 +131,8 @@ final class EditorViewModel {
             cancelFill()
         }
     }
+    var selectedShape: GameShape = .triangle
+    var solidShape = false
     var brush: BrushKind = .ink {
         didSet { cancelFill() }
     }

@@ -144,6 +144,11 @@ nonisolated struct FillEngine {
         )
         if mode.samples && settings.contiguous {
             try mask.connected(to: seed, gap: Int(settings.gap))
+            if automaticEdges && base[3] == 0 && settings.gap == 0
+                && settings.tolerance == 0
+            {
+                try mask.sealHairlineGaps(at: seed, rgba: bytes)
+            }
             if automaticEdges && base[3] == 255 && settings.gap == 0 {
                 try mask.closeInteriorSeams(bytes)
             }
@@ -262,6 +267,13 @@ nonisolated struct FillEngine {
                         $0.side == side && $0.layer == layer
                     }
                     let transparent = input[seed * 4 + 3] == 0
+                    // Underpaint only beneath layers rendered above this fill.
+                    // Including lower layers would cover their outlines.
+                    let upper = LayerKind.allCases.drop(while: { $0 != layer })
+                        .dropFirst()
+                    let inkLayers = layers.intersection(
+                        Set(upper).union([layer])
+                    )
                     if let first = active.first, first.bucketUnderlay == true,
                         first.rasterOffset == nil, first.flipped != true,
                         first.opacity == 1, first.pixelArt == settings.crisp,
@@ -272,11 +284,11 @@ nonisolated struct FillEngine {
                         // Recolor the existing underlay beneath antialiased ink. Sampling
                         // the composite alone leaves the old color in partially covered pixels.
                         let ink = try raster(
-                            Array(active.dropFirst()),
-                            layers: [layer]
+                            strokes.filter { $0.id != first.id },
+                            layers: inkLayers
                         )
                         if transparent
-                            || (layers == [layer] && ink[seed * 4 + 3] == 0
+                            || (layers == inkLayers && ink[seed * 4 + 3] == 0
                                 && !mask.pixels.indices.contains(where: {
                                     mask.pixels[$0] != 0
                                         && ink[$0 * 4 + 3] == 255
@@ -288,8 +300,8 @@ nonisolated struct FillEngine {
                     } else if transparent {
                         underInk = true
                         let ink =
-                            layers == [layer]
-                            ? input : try raster(active, layers: [layer])
+                            layers == inkLayers
+                            ? input : try raster(strokes, layers: inkLayers)
                         try mask.coverInkEdge(ink)
                     }
                 }

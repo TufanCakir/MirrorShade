@@ -19,6 +19,13 @@ enum CanvasRenderer {
         case .rimLight: ctx.blendMode = .screen
         default: ctx.blendMode = stroke.layer.blendMode
         }
+        if stroke.brush.isGameTool {
+            ctx.opacity = extraOpacity
+            ctx.withCGContext {
+                GameToolRenderer.draw(stroke, in: $0, size: size)
+            }
+            return
+        }
         if let data = stroke.fillPNG {
             let key = stroke.id as NSUUID
             guard

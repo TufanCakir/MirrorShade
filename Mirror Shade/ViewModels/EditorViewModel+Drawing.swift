@@ -77,6 +77,10 @@ extension EditorViewModel {
             if brush == .eraser { erase(at: point) }
         case .moved:
             guard isDrawing else { return }
+            if brush == .shape, let first = currentPoints.first {
+                currentPoints = [first, point]
+                return
+            }
             let dt = max(touch.timestamp - lastTouchTimestamp, 0.001)
             let rawDistance =
                 lastRawPoint.map {
@@ -108,7 +112,13 @@ extension EditorViewModel {
                 currentWidthFactors = []
             }
             guard brush != .eraser, !currentPoints.isEmpty else { return }
-            if let last = currentPoints.last,
+            if brush == .shape, let first = currentPoints.first {
+                guard first != point else {
+                    cancelCurrentStroke()
+                    return
+                }
+                currentPoints = [first, point]
+            } else if let last = currentPoints.last,
                 hypot(point.x - last.x, point.y - last.y) > 0.003
             {
                 currentPoints.append(point)
@@ -167,9 +177,11 @@ extension EditorViewModel {
             opacity: opacity,
             hardness: hardness,
             points: points,
-            filled: brush == .fill,
-            widthFactors: currentWidthFactors.count == points.count
-                ? currentWidthFactors : nil
+            filled: brush == .fill || (brush == .shape && solidShape),
+            widthFactors: brush != .shape
+                && currentWidthFactors.count == points.count
+                ? currentWidthFactors : nil,
+            shape: brush == .shape ? selectedShape : nil
         )
     }
 
@@ -182,7 +194,20 @@ extension EditorViewModel {
             CGPoint(x: (p.x - point.x) * width, y: (p.y - point.y) * height)
         }
         let hit = strokes.lastIndex { stroke in
-            guard stroke.side == side, stroke.layer == layer, !stroke.filled,
+            guard stroke.side == side, stroke.layer == layer else {
+                return false
+            }
+            if stroke.brush.isGameTool {
+                let size = CGSize(width: width, height: height)
+                let location = CGPoint(x: point.x * width, y: point.y * height)
+                return GameToolRenderer.hit(
+                    stroke,
+                    size: size,
+                    at: location,
+                    tolerance: brushSize / 2
+                )
+            }
+            guard !stroke.filled,
                 stroke.fillPNG == nil, let first = stroke.points.first
             else { return false }
             let radius = (brushSize + stroke.width * width) / 2

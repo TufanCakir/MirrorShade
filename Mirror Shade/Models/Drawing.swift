@@ -69,6 +69,18 @@ nonisolated enum LayerKind: String, CaseIterable,
 nonisolated enum BrushKind: String, CaseIterable, Identifiable,
     DrawingIdentifier
 {
+    case shape = "Shapes"
+    case fire = "Fire"
+    case ice = "Ice"
+    case smoke = "Smoke"
+    case magic = "Magic"
+    case grass = "Grass"
+    case stone = "Stone"
+    case lava = "Lava"
+    case fur = "Fur"
+    case slime = "Slime"
+    case lightning = "Lightning"
+    case pixel = "Pixel pen"
     case ink = "Ink"
     case marker = "Marker"
     case pencil = "Pencil"
@@ -115,6 +127,7 @@ nonisolated struct Stroke: Identifiable, Codable, Equatable {
     var polygon: Bool?
     var pixelArt: Bool?
     var bucketUnderlay: Bool?
+    var shape: GameShape?
 }
 
 nonisolated struct ReferenceTransform: Codable, Equatable {

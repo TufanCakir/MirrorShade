@@ -101,6 +101,10 @@ nonisolated enum DrawingRenderer {
         default: cg.setBlendMode(stroke.layer.cgBlendMode)
         }
 
+        if stroke.brush.isGameTool {
+            GameToolRenderer.draw(stroke, in: cg, size: size)
+            return
+        }
         if let data = stroke.fillPNG, let image = UIImage(data: data) {
             if let shift = stroke.rasterOffset {
                 cg.translateBy(

@@ -3,6 +3,18 @@ import SwiftUI
 nonisolated extension BrushKind {
     var icon: String {
         switch self {
+        case .shape: return "square.on.circle"
+        case .fire: return "flame.fill"
+        case .ice: return "snowflake"
+        case .smoke: return "smoke.fill"
+        case .magic: return "sparkles"
+        case .grass: return "leaf.fill"
+        case .stone: return "mountain.2.fill"
+        case .lava: return "volcano.fill"
+        case .fur: return "pawprint.fill"
+        case .slime: return "drop.fill"
+        case .lightning: return "bolt.fill"
+        case .pixel: return "square.grid.3x3.fill"
         case .ink: return "paintbrush.pointed.fill"
         case .marker: return "highlighter"
         case .pencil: return "pencil"
