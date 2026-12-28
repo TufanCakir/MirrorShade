@@ -25,7 +25,7 @@ nonisolated extension BrushKind {
         case .magic: return "sparkles"
         case .grass: return "leaf.fill"
         case .stone: return "mountain.2.fill"
-        case .lava: return "volcano.fill"
+        case .lava: return "flame.circle.fill"
         case .fur: return "pawprint.fill"
         case .slime: return "drop.fill"
         case .lightning: return "bolt.fill"

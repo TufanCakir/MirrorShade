@@ -22,20 +22,33 @@ struct AnimationTimeline: View {
                 .labelStyle(.iconOnly)
                 .frame(width: 36, height: 44)
                 frames
-                Button("Delete selected frames", systemImage: "trash", role: .destructive) {
+                Button(role: .destructive) {
                     confirmDeletion = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "trash")
+                        Text(selection.count, format: .number).monospacedDigit()
+                    }
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 10)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
                 }
-                .labelStyle(.iconOnly)
-                .frame(width: 40, height: 44)
+                .accessibilityLabel("Delete selected frames")
+                .accessibilityValue(Text(selection.count, format: .number))
                 .disabled(selection.isEmpty)
-                Text(selection.count, format: .number).monospacedDigit()
             } else {
                 Button {
                     model.togglePlayback()
                 } label: {
-                    icon(model.isPlaying ? "pause.fill" : "play.fill", active: true)
+                    icon(
+                        model.isPlaying ? "pause.fill" : "play.fill",
+                        active: true
+                    )
                 }
-                .accessibilityLabel(model.isPlaying ? Text("Pause") : Text("Play"))
+                .accessibilityLabel(
+                    model.isPlaying ? Text("Pause") : Text("Play")
+                )
 
                 frames
                 Button {
@@ -44,6 +57,16 @@ struct AnimationTimeline: View {
                     icon("plus", active: false)
                 }
                 .accessibilityLabel("Add frame")
+                Button {
+                    model.isPlaying = false
+                    selecting = true
+                } label: {
+                    icon("checklist", active: false)
+                        .frame(width: 40, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Select frames")
+                .help("Select frames")
                 options
             }
         }
@@ -51,7 +74,11 @@ struct AnimationTimeline: View {
             selection.formIntersection(ids)
             if selection.isEmpty { selecting = false }
         }
-        .confirmationDialog("Delete \(selection.count) frames?", isPresented: $confirmDeletion, titleVisibility: .visible) {
+        .confirmationDialog(
+            "Delete \(selection.count) frames?",
+            isPresented: $confirmDeletion,
+            titleVisibility: .visible
+        ) {
             Button("Delete selected frames", role: .destructive) {
                 model.deleteFrames(selection)
                 selection.removeAll()
@@ -59,7 +86,9 @@ struct AnimationTimeline: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This clears undo history. If all frames are deleted, one blank frame remains.")
+            Text(
+                "This clears undo history. If all frames are deleted, one blank frame remains."
+            )
         }
         .sheet(isPresented: $showTweening) {
             NavigationStack {
@@ -188,12 +217,15 @@ struct AnimationTimeline: View {
         let strokes = model.fillPreview[index] ?? frame.strokes
         let side = model.side
         let visible = model.visibleLayers
-        let selected = selecting ? selection.contains(frame.id) : index == selectedIndex
+        let selected =
+            selecting ? selection.contains(frame.id) : index == selectedIndex
         let shape = RoundedRectangle(cornerRadius: 7)
 
         return Button {
             if selecting {
-                if !selection.insert(frame.id).inserted { selection.remove(frame.id) }
+                if !selection.insert(frame.id).inserted {
+                    selection.remove(frame.id)
+                }
             } else {
                 model.selectFrame(index)
             }
@@ -223,7 +255,10 @@ struct AnimationTimeline: View {
             }
             .overlay(alignment: .topLeading) {
                 if selecting && selected {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, MirrorShadeTheme.accent)
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(
+                        .white,
+                        MirrorShadeTheme.accent
+                    )
                 }
             }
             .clipShape(shape)
