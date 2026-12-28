@@ -7,11 +7,17 @@ struct LayerPanel: View {
     @State private var showClearAlert = false
 
     private var activeLayerName: String {
-        model.localizedName(model.layer.rawValue)
+        if let index = LayerKind.custom.firstIndex(of: model.layer) {
+            return String(
+                localized: "Layer \(index + 1)",
+                locale: Locale(identifier: model.appLanguage)
+            )
+        }
+        return model.localizedName(model.layer.rawValue)
     }
 
     private var allLocked: Bool {
-        LayerKind.allCases.allSatisfy {
+        model.editorLayers.allSatisfy {
             model.locked.contains($0)
         }
     }
@@ -82,7 +88,7 @@ struct LayerPanel: View {
         _ counts: [LayerKind: Int]
     ) -> some View {
         Section {
-            ForEach(LayerKind.allCases) { layer in
+            ForEach(model.editorLayers) { layer in
                 layerRow(
                     layer,
                     count: counts[layer, default: 0]
@@ -117,7 +123,7 @@ struct LayerPanel: View {
                 HStack(spacing: 10) {
                     layerIcon(layer, selected: selected)
 
-                    Text(LocalizedStringKey(layer.rawValue))
+                    Text(layer.displayTitle)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(
                             selected
@@ -214,6 +220,8 @@ struct LayerPanel: View {
             "moon.fill"
         case .highlight:
             "sun.max.fill"
+        default:
+            "square.stack.3d.up"
         }
     }
 

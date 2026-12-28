@@ -122,10 +122,13 @@ struct SideToolbar: View {
 
     private var layerMenu: some View {
         Menu {
+            Button("Layer timeline", systemImage: "square.stack.3d.up") {
+                model.showLayerStrip.toggle()
+            }
             Picker("Layer", selection: $model.layer) {
-                ForEach(LayerKind.allCases) { layer in
+                ForEach(model.editorLayers) { layer in
                     Label(
-                        LocalizedStringKey(layer.rawValue),
+                        layer.displayTitle,
                         systemImage: layerIcon(layer)
                     )
                     .tag(layer)
@@ -146,7 +149,7 @@ struct SideToolbar: View {
                 Image(systemName: layerIcon(model.layer))
 
                 if !compact {
-                    Text(LocalizedStringKey(model.layer.rawValue))
+                    Text(model.layer.displayTitle)
                         .lineLimit(1)
                 }
 
@@ -166,10 +169,13 @@ struct SideToolbar: View {
                 in: RoundedRectangle(cornerRadius: 10)
             )
             .contentShape(Rectangle())
+        } primaryAction: {
+            model.isPlaying = false
+            model.showLayerStrip.toggle()
         }
         .accessibilityLabel("Layers")
         .accessibilityValue(
-            Text(LocalizedStringKey(model.layer.rawValue))
+            Text(model.layer.displayTitle)
         )
         .help("Manage layers")
     }

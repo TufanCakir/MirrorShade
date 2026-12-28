@@ -46,7 +46,10 @@ final class EditorViewModel {
         }
     }
     var strokes: [Stroke] = [] {
-        didSet { scheduleAutosave() }
+        didSet {
+            validateActiveLayer()
+            scheduleAutosave()
+        }
     }
     var undoStack: [[Int: [Stroke]]] = []
     var redoStack: [[Int: [Stroke]]] = []
@@ -127,7 +130,10 @@ final class EditorViewModel {
         didSet {
             tiles.cancel()
             warpGuides = WarpGuides()
-            if oldValue != side { scheduleAutosave() }
+            if oldValue != side {
+                validateActiveLayer()
+                scheduleAutosave()
+            }
             endMovement()
             cancelFill()
         }
@@ -193,6 +199,7 @@ final class EditorViewModel {
     var showBrushPanel = false
     var showSettings = false
     var showLayers = false
+    var showLayerStrip = false
     var showProjects = false
     var showReference = false
     var showTagManager = false {
@@ -245,6 +252,7 @@ final class EditorViewModel {
             scheduleAutosave()
         }
     }
+    var moveSingleLayer = false { didSet { endMovement() } }
     var moveCharacter = false {
         didSet { endMovement() }
     }

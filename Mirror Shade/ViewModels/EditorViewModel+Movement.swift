@@ -1,7 +1,10 @@
 import SwiftUI
 
 extension EditorViewModel {
-    var movableLayers: Set<LayerKind> { visibleLayers.subtracting(locked) }
+    var movableLayers: Set<LayerKind> {
+        let unlocked = visibleLayers.subtracting(locked)
+        return moveSingleLayer ? unlocked.intersection([layer]) : unlocked
+    }
 
     func endMovement() {
         dragOrigin = nil

@@ -82,6 +82,15 @@ nonisolated struct GameStudioEngine {
                     var pixels = try particlePixels(source, phase: phase)
                     return try engine.encode(&pixels)
                 case .rig:
+                    if options.rig.hasBindings
+                        && strokes.contains(where: {
+                            $0.side == engine.side
+                                && options.rig.bindings?.contains($0.layer)
+                                    == true
+                        })
+                    {
+                        return try renderParts(phase: phase)
+                    }
                     var grid = WarpState(original: Data(), sourceIDs: [])
                     try rigPose(&grid, phase: phase)
                     if grid.offsets.allSatisfy({ $0 == .zero }) {
@@ -128,7 +137,7 @@ nonisolated struct GameStudioEngine {
 
     enum StudioError: Error { case empty }
 
-    private func artworkBounds(_ pixels: [UInt8]) throws -> CGRect {
+    func artworkBounds(_ pixels: [UInt8]) throws -> CGRect {
         var minX = width
         var minY = height
         var maxX = -1

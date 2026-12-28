@@ -40,6 +40,11 @@ nonisolated struct SpriteRig: Codable, Equatable {
         CGPoint(x: 0.5, y: 0.38), CGPoint(x: 0.68, y: 0.52),
         CGPoint(x: 0.79, y: 0.69),
     ]
+    var parents: [Int]?
+    var angles: [Double]?
+    var bindings: [LayerKind?]?
+    var boundSide: CanvasSide?
+    var pendingSplit: Bool?
     var upper = 18.0
     var lower = 38.0
     var radius = 0.18
@@ -199,6 +204,14 @@ nonisolated extension GameStudioEngine {
     // Two linked bones. Invert the child's rotation before the parent's rotation.
     func rigPose(_ grid: inout WarpState, phase: Double) throws {
         let rig = options.rig
+        if rig.parents != nil {
+            try rig.deform(
+                &grid,
+                size: CGSize(width: width, height: height),
+                phase: phase
+            )
+            return
+        }
         guard rig.joints.count == 3 else { return }
         let w = Double(width)
         let h = Double(height)

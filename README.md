@@ -12,13 +12,30 @@ Ein Tipp auf den Projektnamen öffnet die Zeichnung. Über den Stift kannst du a
 
 ## Zeichnen und animieren
 
-- Vorder- und Rückseite, Spiegelung, Ghost-Ansicht und vier sperrbare Ebenen
+- Vorder- und Rückseite, Ghost-Ansicht, Achsen- und Radialsymmetrie
 - Zeichenwerkzeuge mit Apple-Pencil-Unterstützung und importierbaren Referenzbildern
 - Füllwerkzeuge für Freihandflächen, Farbeimer, Polygone, Verläufe, Muster, Dithering, Konturen und Licht
 - Timeline mit Frame-Duplikaten, Onion-Skin, Animationskategorien und gemeinsamer Farbersetzung
 - Export als Einzelbilder, PNG-Sequenzen, GIF, Sprite-Sheet mit JSON-Atlas oder HTML-Animation
 
 **Tipp für Games:** Unter **Bewegen → Figur → Boden** lässt sich die Figur am unteren Bildrand ausrichten. Für ein transparentes Sprite den weißen Hintergrund ausschalten und PNG exportieren.
+
+## Vom Entwurf zur Spielfigur
+
+1. Zeichne eine Figur in Vorderansicht auf transparentem Grund. Lass zwischen Armen und Rumpf möglichst etwas Platz.
+2. Öffne über das Gamepad die Knochenanimation und lass dir Gelenke vorschlagen. Verschiebe die Punkte auf der Vorschau, bevor du die Figur aufteilst.
+3. Die Aufteilung legt einen neuen Frame mit bis zu 15 Körperteil-Ebenen an. Das Original bleibt erhalten. Der bisherige Undo-Verlauf wird dabei geleert.
+4. Tippe auf das Ebenensymbol, um die Ebenenleiste anstelle der Frame-Timeline zu öffnen. Mit **Bewegen → Ebene** verschiebst du nur das ausgewählte Teil.
+5. Öffne die Knochenanimation erneut. Wähle ein Gelenk, ändere die Drehung und prüfe die Bewegung mit dem Vorschauregler. Speichere das Rig oder erzeuge Animationsframes.
+
+Die Vorschläge basieren auf Silhouette und Farbkontrasten. Profilansichten, überlappende Gliedmaßen und stilisierte Monster brauchen oft manuelle Korrekturen. Eigene Knochen lassen sich auch ohne automatische Aufteilung anlegen.
+
+## Für Spiele
+
+- **Ebenen** – fünf feste Zeichenebenen, zwölf zusätzliche Zeichenebenen pro Frame-Seite und eigene Ebenen für erkannte Körperteile.
+- **Kacheln** – speichere die sichtbare Zeichnung als Kachel und male damit in anderen Projekten auf einem Raster.
+- **Testbereich** – teste Sprites mit Steuerung, eigenen Tastenbildern und Hitboxen. Die Testumgebung lässt sich als spielbare HTML-Datei teilen.
+- **SpriteKit** – der native ZIP-Export liefert einen benannten `.atlas`-Ordner, optionale JSON-Metadaten und drei Swift-Dateien mit Vorschau. Das allgemeine ZIP enthält außerdem Hilfen für Godot und Unity.
 
 ## Entwicklung
 

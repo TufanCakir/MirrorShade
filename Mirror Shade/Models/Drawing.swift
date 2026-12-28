@@ -62,6 +62,45 @@ nonisolated enum LayerKind: String, CaseIterable,
     case base = "Base"
     case shade = "Shadow"
     case highlight = "Highlight"
+    case torso = "Torso"
+    case leftThigh = "Left thigh"
+    case leftShin = "Left shin"
+    case rightThigh = "Right thigh"
+    case rightShin = "Right shin"
+    case leftArm = "Left upper arm"
+    case leftForearm = "Left forearm"
+    case leftHand = "Left hand"
+    case rightArm = "Right upper arm"
+    case rightForearm = "Right forearm"
+    case rightHand = "Right hand"
+    case head = "Head"
+    case leftEye = "Left eye"
+    case rightEye = "Right eye"
+    case mouth = "Mouth"
+    case custom1 = "Layer 1"
+    case custom2 = "Layer 2"
+    case custom3 = "Layer 3"
+    case custom4 = "Layer 4"
+    case custom5 = "Layer 5"
+    case custom6 = "Layer 6"
+    case custom7 = "Layer 7"
+    case custom8 = "Layer 8"
+    case custom9 = "Layer 9"
+    case custom10 = "Layer 10"
+    case custom11 = "Layer 11"
+    case custom12 = "Layer 12"
+
+    static let standard: [LayerKind] = [
+        .image, .sketch, .base, .shade, .highlight,
+    ]
+    static let parts: [LayerKind] = [
+        .torso, .leftThigh, .leftShin, .rightThigh, .rightShin, .leftArm,
+        .leftForearm, .leftHand, .rightArm, .rightForearm, .rightHand, .head,
+        .leftEye, .rightEye, .mouth,
+    ]
+    static var custom: [LayerKind] {
+        allCases.filter { $0.rawValue.hasPrefix("Layer ") }
+    }
 
     var id: String { rawValue }
 }

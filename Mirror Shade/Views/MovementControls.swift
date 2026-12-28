@@ -37,9 +37,21 @@ struct MovementControls: View {
     // MARK: - Mode
 
     private var modePicker: some View {
-        Picker("Move", selection: $model.moveCharacter) {
-            Text("Viewport").tag(false)
-            Text("Character").tag(true)
+        Picker(
+            "Move",
+            selection: Binding(
+                get: {
+                    model.moveCharacter ? (model.moveSingleLayer ? 2 : 1) : 0
+                },
+                set: { mode in
+                    model.moveSingleLayer = mode == 2
+                    model.moveCharacter = mode != 0
+                }
+            )
+        ) {
+            Text("Viewport").tag(0)
+            Text("Character").tag(1)
+            Text("Layer").tag(2)
         }
         .pickerStyle(.segmented)
         .accessibilityHint(

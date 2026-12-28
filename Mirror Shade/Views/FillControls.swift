@@ -183,7 +183,7 @@ struct FillControls: View {
                 .minimumScaleFactor(0.8)
         } else {
             Label(
-                LocalizedStringKey(model.layer.rawValue),
+                model.layer.displayTitle,
                 systemImage: "square.stack.3d.up"
             )
             .font(.caption.weight(.medium))

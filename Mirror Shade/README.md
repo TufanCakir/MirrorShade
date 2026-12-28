@@ -20,6 +20,35 @@ Beim Umbenennen bleiben Zeichnung, Ebenen und Frames erhalten. Das Projekt
 muss dafür nicht geöffnet werden. Der neue Name wird auch für künftige
 Exporte verwendet. Bereits exportierte Dateien behalten ihren Namen.
 
+## Ebenenleiste
+
+Tippe neben dem Auge auf das Ebenensymbol. Die Ebenenleiste ersetzt vorübergehend die Frame-Timeline. Tippe eine Vorschau an, um auf dieser Ebene zu zeichnen. Das Plus legt eine neue Ebene auf der aktuellen Seite des Frames an. Auge und Schloss steuern Sichtbarkeit und Bearbeitbarkeit. Über die drei Punkte erreichst du die ausführliche Verwaltung. Mit dem X kehrst du zur vorherigen Ansicht zurück.
+
+- Die fünf festen Ebenen bleiben auch nach dem Leeren verfügbar. Dazu kommen bis zu zwölf nummerierte Ebenen und bis zu 15 Körperteil-Ebenen. Leerst du eine zusätzliche Ebene, verschwindet sie aus der Leiste.
+- **Nach unten zusammenführen** verschiebt die Striche auf die darunterliegende belegte Ebene. Beide Ebenen müssen sichtbar und entsperrt sein. Schatten und Licht verwenden spezielle Mischmodi. Beim Ebenenwechsel kann sich daher die Darstellung ändern. Undo stellt die ursprüngliche Zuordnung wieder her.
+- **Bewegen → Ebene** verschiebt die Auswahl. **Figur** bewegt alle sichtbaren, entsperrten Ebenen. Die Ebenensperren gelten auch für die jeweils andere Seite und weitere Frames.
+
+## Knochen und Körperteile
+
+Öffne **Spielwerkzeuge → Knochenanimation**. Die Erkennung läuft lokal. Verwende möglichst eine einzelne freigestellte Figur in Vorderansicht. Die Vorschau schätzt Hals, Rumpf, Arme und Beine aus belegten Pixelzeilen. Kontrastreiche Bereiche um die Gesichtspunkte liefern Vorschläge für Augen und Mund. Links und rechts beziehen sich auf das Bild.
+
+1. Lass Gelenke vorschlagen. Ziehe die Punkte auf die gewünschten Positionen. Setze insbesondere die Gesichtspunkte in die Mitte der Merkmale. Die Verteilung der Pixel erfolgt erst beim Aufteilen.
+2. Teile die Figur auf. Die App kopiert den Frame, behält die Gegenseite und ausgeblendete Ebenen und ersetzt die sichtbare Zeichnung der aktuellen Seite durch transparente Rasterebenen. Die bisherige Undo-Historie endet an dieser Stelle. Die ursprüngliche Zeichnung bleibt im vorigen Frame.
+3. Prüfe Kopf, Mund, Augen, Rumpf, Hände, Ober- und Unterarme sowie Ober- und Unterschenkel. Leere Bereiche werden ausgelassen. Bei asymmetrischen Figuren, einer Seitenansicht oder Armen vor dem Gesicht ist Nacharbeit zu erwarten. Überdeckte Bildteile kann das Verfahren nicht rekonstruieren.
+4. Öffne die Knochenanimation im aufgeteilten Frame. Wähle ein Gelenk über seinen Punkt oder die Liste. Die Drehung wirkt um das übergeordnete Gelenk. Untergeordnete Knochen folgen der Bewegung und behalten ihre Länge. Die Animation schwingt mit der eingestellten Amplitude um die Ausgangspose.
+5. Für eigene Verzweigungen wähle den Ansatzpunkt und füge einen Knochen hinzu. Ziehe den neuen Endpunkt an seinen Platz. Bis zu 64 Gelenke sind möglich. Du kannst den zuletzt angelegten Knochen entfernen. Ordne im Ebenenmodus einem Knochen eine Zeichenebene zu. Eine Ebene kann jeweils nur einem Knochen direkt folgen.
+6. Speichere das Rig im aktuellen Frame oder erzeuge neue Animationsframes. Die erzeugten Frames enthalten eine gerasterte Ansicht. Für weitere Anpassungen arbeite am aufgeteilten Ausgangsframe. Pro Frame wird ein Rig gespeichert.
+
+Ohne Ebenenzuordnung verformt das Rig die gemeinsame Zeichnung innerhalb des Einflussradius. Mit Zuordnungen bewegen sich die gebundenen Ebenen starr. Nicht zugewiesene Ebenen bleiben stehen. Es gibt keine automatische Gelenkbegrenzung und keine inverse Kinematik. Vorhandene Zwei-Knochen-Rigs behalten ihre bisherigen Drehregler.
+
+## Spielwerkzeuge und Export
+
+- Mit dem Rastersymbol öffnest du die Kachelleiste. Die Bibliothek gilt projektübergreifend. Kacheln werden mit 16 bis 512 Pixeln Kantenlänge platziert.
+- Das Play-Symbol neben dem Auge öffnet den Testbereich mit der aktuellen Zeichnung. Aktiviere die Animationen, um Bewegungsclips zu testen. Im Bearbeitungsmodus kannst du Tasten verschieben und eigene Bilder zuweisen. Das Layout wird im Projekt gespeichert.
+- Der allgemeine ZIP-Export liefert Einzelbilder, Atlas-PNGs, Manifest und Beispielcode. Alle Frames nutzen einen gemeinsamen Zuschnitt. Der optionale Export ohne weißen Hintergrund entfernt deckendes Reinweiß, das mit dem Rand verbunden ist. Dabei können auch weiße Motivteile am Rand verloren gehen.
+- Für SpriteKit importierst du den gesamten `.atlas`-Ordner und die drei Swift-Dateien in das iOS-Target. Xcode packt den Atlas beim Build. Der SwiftUI-Preview lädt die Texturen über den Atlasnamen. Die JSON-Datei dokumentiert unter anderem Framenamen, Zuschnitt, Hitboxen und das Rig.
+- Spiegelung unterstützt beide Mittelachsen und radiale Wiederholungen. Die Füllwerkzeuge haben eigene Achseneinstellungen.
+
 ## Füllen
 
 **Füllen** aktiviert den letzten Modus auf der aktuell gewählten Ebene.
@@ -81,7 +110,7 @@ können daher im Vorschaubild abweichen.
 
 ## Implementierung und Apple-Dokumentation
 
-- `Views/FillPanel.swift` enthält die SwiftUI-Auswahl. Das Theme liegt in `Views/MirrorShadeTheme.swift`.
+- `Views/FillPanel.swift` enthält die SwiftUI-Auswahl. Das Theme liegt in `Models/MirrorShadeTheme.swift`.
   [GridItem](https://developer.apple.com/documentation/swiftui/griditem),
   [ColorPicker](https://developer.apple.com/documentation/swiftui/colorpicker),
   [SensoryFeedback](https://developer.apple.com/documentation/swiftui/sensoryfeedback/selection)
@@ -114,7 +143,7 @@ können daher im Vorschaubild abweichen.
   [Swift Testing](https://developer.apple.com/documentation/testing/expectations).
   Die Maskentests laufen im Projektstamm mit `swift test -c release`.
 
-## Neu in Version 4: Apple Pencil + Referenz frei bewegen
+## Apple Pencil und Referenzbilder
 - **Druckstärke:** Leicht drücken = dünne Linie, fest drücken = breite Linie
   (Ink läuft zusätzlich spitz aus). Empfindlichkeit in den Einstellungen
   einstellbar, Druck-Anzeige im Pinsel-Panel. Mit dem Finger bleibt die
@@ -131,7 +160,7 @@ können daher im Vorschaubild abweichen.
   Fingern zoomen und drehen. Größe/Drehung auch per Slider, Position wird
   mit dem Projekt gespeichert und beim Export (falls aktiviert) übernommen.
 
-## Version 3: Animation-Tags
+## Animation-Tags
 - **Tag-Leiste über der Timeline:** Alle, Idle, Walk, Run, Attack, Jump, Hurt,
   Death (mit Frame-Anzahl). Tippen wählt die Animation und springt zu ihrem
   ersten Frame; Play spielt nur diese Frames.
@@ -150,7 +179,7 @@ können daher im Vorschaubild abweichen.
 - Tags werden mit dem Projekt in SwiftData gespeichert; alte Projekte aus
   Version 2 laden weiter und bekommen die Standard-Tags.
 
-## Version 2
+## Editor und Dateiformate
 - **Zoom & Pan mit zwei Fingern:** Pinch zoomt (50–800 %), Fingerbewegung
   verschiebt die Canvas. Zusätzlich Hand-Werkzeug „Bewegen“ für Pan mit einem
   Finger. Die Zoom-Anzeige unten rechts setzt per Tipp auf 100 % zurück.
@@ -174,7 +203,7 @@ können daher im Vorschaubild abweichen.
   - **Frames einzeln** als PNG-Sequenz
   - **HTML-Webseite** mit eingebetteter Sprite-Animation (eine Datei, offline lauffähig)
 
-## Basis-Funktionen (Version 1)
+## Basisfunktionen
 - Canvas-Width/Height frei in Pixeln eingeben (Einstellungen-Icon) + Presets.
   Striche sind relativ gespeichert, die Zeichnung bleibt beim Ändern erhalten.
   Export exakt in der eingestellten Pixelgröße.
@@ -194,9 +223,6 @@ können daher im Vorschaubild abweichen.
    Der vorherige Frame scheint als Ghost durch.
 4. Play drücken, FPS einstellen (8–12 FPS wirkt für 2D-Games oft gut).
 5. Export als Sprite-Sheet + Atlas-JSON für deine Engine, GIF/HTML zum Zeigen.
-
-## Nächste mögliche Ausbaustufen
-- Kachelbasierte Pixel-Ebenen für sehr große Dokumente
 
 ## Prüfung der Füllwerkzeuge am 24.12.2026
 

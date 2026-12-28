@@ -86,6 +86,8 @@ struct GameStudio: View {
     @State private var empty = false
     @State private var play = false
     @State private var movingJoint: Int?
+    @State private var joint = 1
+    @State private var proposed = false
 
     private var boxes: [SpriteHitbox] {
         (model.frames[model.currentFrameIndex].hitboxes ?? []).filter {
@@ -115,9 +117,12 @@ struct GameStudio: View {
                     previewArea
                         .onAppear {
                             if let rig = model.frames[model.currentFrameIndex]
-                                .skeleton, rig.joints.count == 3
+                                .skeleton, (2...64).contains(rig.joints.count),
+                                rig.boundSide == nil
+                                    || rig.boundSide == model.side
                             {
                                 options.rig = rig
+                                proposed = rig.pendingSplit == true
                             }
                         }
                     if empty {
@@ -338,10 +343,7 @@ struct GameStudio: View {
                 Text("Drag the emitter on the preview.")
                 slider("Strength", $options.strength)
             } else {
-                Text("Drag the three joints to place two linked bones.")
-                jointSlider("Parent rotation", $options.rig.upper)
-                jointSlider("Child rotation", $options.rig.lower)
-                slider("Influence radius", $options.rig.radius, maximum: 0.6)
+                rigControls
             }
             Stepper(
                 "Frames: \(options.count)",
@@ -447,6 +449,172 @@ struct GameStudio: View {
         }
     }
 
+    private var rigControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button("Suggest joints", systemImage: "figure.arms.open") {
+                let engine = model.studioEngine(options, preview: true)
+                job = Task {
+                    defer { job = nil }
+                    do {
+                        let rig = try await engine.suggestedRig()
+                        try Task.checkCancellation()
+                        options.rig = rig
+                        options.phase = 0
+                        joint = 1
+                        proposed = true
+                    } catch {
+                        if !Task.isCancelled {
+                            self.error = "Draw on a visible layer first."
+                        }
+                    }
+                }
+            }
+            Text("Tap a joint to select it. Drag to correct its position.")
+                .font(.caption)
+            Picker("Joint", selection: $joint) {
+                ForEach(options.rig.joints.indices, id: \.self) { i in
+                    if let parts = options.rig.bindings,
+                        parts.indices.contains(i), let part = parts[i]
+                    {
+                        Text(part.displayTitle).tag(i)
+                    } else {
+                        Text("Joint \(i+1)").tag(i)
+                    }
+                }
+            }
+            HStack {
+                Button("Add bone", systemImage: "plus") {
+                    options.rig.addChild(to: joint)
+                    joint = options.rig.joints.count - 1
+                    options.phase = 0
+                }
+                .disabled(options.rig.joints.count >= 64)
+                Button("Remove last bone", systemImage: "minus") {
+                    options.rig.removeLastBone()
+                    joint = min(joint, options.rig.joints.count - 1)
+                }
+                .disabled(options.rig.joints.count <= (proposed ? 20 : 2))
+            }
+            if options.rig.parents == nil {
+                Text("Drag the three joints to place two linked bones.").font(
+                    .caption
+                )
+                jointSlider("Parent rotation", $options.rig.upper)
+                jointSlider("Child rotation", $options.rig.lower)
+            }
+            if joint > 0 {
+                if options.rig.parents != nil {
+                    jointSlider(
+                        "Bone rotation",
+                        Binding(
+                            get: { options.rig.angle(joint) },
+                            set: { value in
+                                options.rig.normalize()
+                                options.rig.angles?[joint] = value
+                            }
+                        )
+                    )
+                }
+                if !proposed {
+                    Picker(
+                        "Layer",
+                        selection: Binding<LayerKind?>(
+                            get: {
+                                guard let bindings = options.rig.bindings,
+                                    bindings.indices.contains(joint),
+                                    let layer = bindings[joint],
+                                    model.editorLayers.contains(layer)
+                                else { return nil }
+                                return layer
+                            },
+                            set: { layer in
+                                options.rig.normalize()
+                                if let layer,
+                                    let old = options.rig.bindings?.firstIndex(
+                                        of: layer
+                                    )
+                                {
+                                    options.rig.bindings?[old] = nil
+                                }
+                                options.rig.bindings?[joint] = layer
+                            }
+                        )
+                    ) {
+                        Text("Unbound").tag(LayerKind?.none)
+                        ForEach(model.editorLayers) { layer in
+                            Text(layer.displayTitle).tag(Optional(layer))
+                        }
+                    }
+                }
+            }
+            if !options.rig.hasBindings {
+                slider("Influence radius", $options.rig.radius, maximum: 0.6)
+            }
+            if proposed {
+                Text(
+                    "For front-facing figures. Splitting creates a new frame and clears undo history."
+                )
+                .font(.caption)
+                Button(
+                    "Split into part layers",
+                    systemImage: "square.stack.3d.up"
+                ) {
+                    splitCharacter()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(
+                    !model.visibleLayers.isDisjoint(with: model.locked)
+                        || !model.locked.isDisjoint(with: LayerKind.parts)
+                        || model.strokes.contains {
+                            $0.side == model.side
+                                && LayerKind.parts.contains($0.layer)
+                                && !model.visibleLayers.contains($0.layer)
+                        }
+                )
+            }
+            Button("Save rig") {
+                options.rig.boundSide = model.side
+                options.rig.pendingSplit = proposed
+                model.frames[model.currentFrameIndex].skeleton = options.rig
+                model.scheduleAutosave()
+                dismiss()
+            }
+        }
+        .buttonStyle(.bordered)
+    }
+
+    private func splitCharacter() {
+        let engine = model.studioEngine(options, preview: false)
+        job = Task {
+            defer { job = nil }
+            do {
+                let parts = try await engine.splitParts()
+                try Task.checkCancellation()
+                guard !parts.isEmpty else {
+                    throw GameStudioEngine.StudioError.empty
+                }
+                let kept = model.strokes.filter {
+                    $0.side != model.side
+                        || !model.visibleLayers.contains($0.layer)
+                }
+                model.addFrame(duplicate: true)
+                model.strokes = kept + parts
+                options.rig.pendingSplit = false
+                model.visibleLayers.formUnion(parts.map(\.layer))
+                model.frames[model.currentFrameIndex].skeleton = options.rig
+                model.syncCurrentFrame()
+                model.layer = parts.first?.layer ?? .sketch
+                model.showLayerStrip = true
+                model.scheduleAutosave()
+                dismiss()
+            } catch {
+                if !Task.isCancelled {
+                    self.error = "Could not render the artwork."
+                }
+            }
+        }
+    }
+
     private func jointSlider(
         _ title: LocalizedStringKey,
         _ angle: Binding<Double>
@@ -464,15 +632,20 @@ struct GameStudio: View {
     private func handles(_ size: CGSize) -> some View {
         let pins =
             options.mode == .particles ? [options.emitter] : options.rig.joints
-        let points = pins.map {
-            CGPoint(x: $0.x * size.width, y: $0.y * size.height)
+        let pose = options.rig.pose(size: size, phase: options.phase)
+        let points = pins.enumerated().map { index, pin in
+            let p = CGPoint(x: pin.x * size.width, y: pin.y * size.height)
+            return options.mode == .rig ? p.applying(pose[index]) : p
         }
         return Canvas { context, _ in
             var line = Path()
-            line.addLines(points)
+            for i in points.indices.dropFirst() {
+                line.move(to: points[options.rig.parent(i)])
+                line.addLine(to: points[i])
+            }
             context.stroke(line, with: .color(.black), lineWidth: 5)
             context.stroke(line, with: .color(.cyan), lineWidth: 2)
-            for point in points {
+            for (index, point) in points.enumerated() {
                 let pin = Path(
                     ellipseIn: CGRect(
                         x: point.x - 8,
@@ -481,7 +654,10 @@ struct GameStudio: View {
                         height: 16
                     )
                 )
-                context.fill(pin, with: .color(.cyan))
+                context.fill(
+                    pin,
+                    with: .color(index == joint ? .orange : .cyan)
+                )
                 context.stroke(pin, with: .color(.black), lineWidth: 2)
             }
         }
@@ -503,7 +679,15 @@ struct GameStudio: View {
                             < hypot(points[b].x - q.x, points[b].y - q.y)
                     }
                 }
-                if let i = movingJoint { options.rig.joints[i] = pos }
+                if let i = movingJoint, options.rig.joints.indices.contains(i) {
+                    joint = i
+                    if hypot(value.translation.width, value.translation.height)
+                        > 2
+                    {
+                        options.rig.joints[i] = pos
+                        options.phase = 0
+                    }
+                }
             }.onEnded { _ in movingJoint = nil }
         )
     }
