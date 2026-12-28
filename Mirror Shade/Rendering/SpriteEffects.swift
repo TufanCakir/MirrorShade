@@ -45,6 +45,9 @@ nonisolated struct SpriteRig: Codable, Equatable {
     var bindings: [LayerKind?]?
     var boundSide: CanvasSide?
     var pendingSplit: Bool?
+    var deformation: RigDeformation?
+    var stretch: Double?
+    var cage: [CGPoint]?
     var upper = 18.0
     var lower = 38.0
     var radius = 0.18

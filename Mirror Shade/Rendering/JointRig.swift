@@ -46,6 +46,36 @@ nonisolated extension SpriteRig {
         bindings?.removeLast()
     }
 
+    // Cyclic coordinate descent rotates a chain toward the dragged endpoint.
+    // Stop at a branch so posing one arm does not swing the whole torso.
+    mutating func reach(_ tip: Int, target: CGPoint, size: CGSize) {
+        guard joints.indices.contains(tip), tip > 0 else { return }
+        normalize()
+        let rest = pixels(size)
+        var chain: [Int] = []
+        var index = tip
+        while index > 0 {
+            chain.append(index)
+            let next = parent(index)
+            if joints.indices.dropFirst().filter({ parent($0) == next }).count > 1 { break }
+            index = next
+        }
+        for _ in 0..<10 {
+            for bone in chain {
+                let transforms = pose(size: size, phase: 0.25)
+                let end = rest[tip].applying(transforms[tip])
+                if hypot(target.x - end.x, target.y - end.y) < 0.5 { return }
+                let p = parent(bone)
+                let pivot = rest[p].applying(transforms[p])
+                let a = atan2(end.y - pivot.y, end.x - pivot.x)
+                let b = atan2(target.y - pivot.y, target.x - pivot.x)
+                let delta = atan2(sin(b-a), cos(b-a)) * 180 / .pi
+                let value = angle(bone) + delta
+                angles?[bone] = min(90, max(-90, value))
+            }
+        }
+    }
+
     func pixels(_ size: CGSize) -> [CGPoint] {
         joints.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
     }
@@ -57,9 +87,18 @@ nonisolated extension SpriteRig {
         for i in joints.indices.dropFirst() {
             let p = parent(i)
             let pivot = points[p]
-            let radians = angle(i) * sin(phase * 2 * .pi) * .pi / 180
+            let elastic = deformation == .elastic
+            let time = phase * 2 * Double.pi
+            let lag = elastic && p != 0 ? 0.32 : 0
+            let swing = sin(time - lag) + sin(lag) * cos(2 * time)
+            let radians = angle(i) * swing * .pi / 180
+            let axis = atan2(points[i].y - pivot.y, points[i].x - pivot.x)
+            let length = elastic ? 1 + (stretch ?? 0.18) * swing : 1
             let local = CGAffineTransform(translationX: pivot.x, y: pivot.y)
-                .rotated(by: radians).translatedBy(x: -pivot.x, y: -pivot.y)
+                .rotated(by: radians + axis)
+                .scaledBy(x: length, y: 1)
+                .rotated(by: -axis)
+                .translatedBy(x: -pivot.x, y: -pivot.y)
             result.append(local.concatenating(result[p]))
         }
         return result

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AnimationTagsBar: View {
     let model: EditorViewModel
+    @State private var pending: AnimationTag?
 
     var body: some View {
         HStack(spacing: 4) {
@@ -28,6 +29,18 @@ struct AnimationTagsBar: View {
                     .contentShape(Rectangle())
             }
             .help("Tags")
+        }
+        .confirmationDialog(
+            "Delete all frames tagged \(pending?.name ?? "")?",
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            titleVisibility: .visible, presenting: pending
+        ) { tag in
+            Button("Delete \(model.frameCount(for: tag)) frames", role: .destructive) {
+                model.deleteFrames(Set(model.frames.filter { $0.tagID == tag.id }.map(\.id)))
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This clears undo history. If all frames are deleted, one blank frame remains.")
         }
         .buttonStyle(.plain)
         .fixedSize(horizontal: false, vertical: true)
@@ -61,6 +74,13 @@ struct AnimationTagsBar: View {
             }
             .frame(minHeight: 32)
             .contentShape(Rectangle())
+        }
+        .contextMenu {
+            if let tag, count > 0 {
+                Button("Delete frames with this tag", systemImage: "trash", role: .destructive) {
+                    pending = tag
+                }
+            }
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

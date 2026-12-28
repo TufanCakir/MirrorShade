@@ -23,7 +23,7 @@ nonisolated struct StudioOptions: Equatable {
     var mode = StudioMode.animation
     var skin = SkinStyle.inferno
     var rarity = Rarity.common
-    var rig = SpriteRig()
+    var rig = SpriteRig(deformation: .weighted)
     var particle = ParticleStyle.fire
     var emitter = CGPoint(x: 0.5, y: 0.78)
     var motion = SpriteMotion.idle
@@ -69,6 +69,13 @@ nonisolated struct GameStudioEngine {
             try blendEdges(&source, horizontal: true)
             try blendEdges(&source, horizontal: false)
         }
+        let mesh: SkinMesh?
+        if options.mode == .rig, let mode = options.rig.deformation,
+           mode != .rigid || !options.rig.hasBindings {
+            mesh = try SkinMesh(rig: options.rig, width: width, height: height)
+        } else {
+            mesh = nil
+        }
         var output: [Data] = []
         for n in 0..<count {
             try Task.checkCancellation()
@@ -82,6 +89,10 @@ nonisolated struct GameStudioEngine {
                     var pixels = try particlePixels(source, phase: phase)
                     return try engine.encode(&pixels)
                 case .rig:
+                    if let mesh {
+                        var pixels = try mesh.render(source, phase: phase)
+                        return try engine.encode(&pixels)
+                    }
                     if options.rig.hasBindings
                         && strokes.contains(where: {
                             $0.side == engine.side

@@ -3,6 +3,9 @@ import SwiftUI
 struct AnimationTimeline: View {
     @Bindable var model: EditorViewModel
     @State private var showTweening = false
+    @State private var selecting = false
+    @State private var selection: Set<UUID> = []
+    @State private var confirmDeletion = false
     @State private var tweenCount = 8
 
     private var selectedIndex: Int {
@@ -11,21 +14,52 @@ struct AnimationTimeline: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            Button {
-                model.togglePlayback()
-            } label: {
-                icon(model.isPlaying ? "pause.fill" : "play.fill", active: true)
-            }
-            .accessibilityLabel(model.isPlaying ? Text("Pause") : Text("Play"))
+            if selecting {
+                Button("Cancel", systemImage: "xmark.circle") {
+                    selecting = false
+                    selection.removeAll()
+                }
+                .labelStyle(.iconOnly)
+                .frame(width: 36, height: 44)
+                frames
+                Button("Delete selected frames", systemImage: "trash", role: .destructive) {
+                    confirmDeletion = true
+                }
+                .labelStyle(.iconOnly)
+                .frame(width: 40, height: 44)
+                .disabled(selection.isEmpty)
+                Text(selection.count, format: .number).monospacedDigit()
+            } else {
+                Button {
+                    model.togglePlayback()
+                } label: {
+                    icon(model.isPlaying ? "pause.fill" : "play.fill", active: true)
+                }
+                .accessibilityLabel(model.isPlaying ? Text("Pause") : Text("Play"))
 
-            frames
-            Button {
-                model.addFrame(duplicate: false)
-            } label: {
-                icon("plus", active: false)
+                frames
+                Button {
+                    model.addFrame(duplicate: false)
+                } label: {
+                    icon("plus", active: false)
+                }
+                .accessibilityLabel("Add frame")
+                options
             }
-            .accessibilityLabel("Add frame")
-            options
+        }
+        .onChange(of: model.frames.map(\.id)) { _, ids in
+            selection.formIntersection(ids)
+            if selection.isEmpty { selecting = false }
+        }
+        .confirmationDialog("Delete \(selection.count) frames?", isPresented: $confirmDeletion, titleVisibility: .visible) {
+            Button("Delete selected frames", role: .destructive) {
+                model.deleteFrames(selection)
+                selection.removeAll()
+                selecting = false
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This clears undo history. If all frames are deleted, one blank frame remains.")
         }
         .sheet(isPresented: $showTweening) {
             NavigationStack {
@@ -102,6 +136,10 @@ struct AnimationTimeline: View {
 
     private var options: some View {
         Menu {
+            Button("Select frames", systemImage: "checkmark.circle") {
+                model.isPlaying = false
+                selecting = true
+            }
             Button("Duplicate frame", systemImage: "doc.on.doc") {
                 model.addFrame(duplicate: true)
             }
@@ -150,11 +188,15 @@ struct AnimationTimeline: View {
         let strokes = model.fillPreview[index] ?? frame.strokes
         let side = model.side
         let visible = model.visibleLayers
-        let selected = index == selectedIndex
+        let selected = selecting ? selection.contains(frame.id) : index == selectedIndex
         let shape = RoundedRectangle(cornerRadius: 7)
 
         return Button {
-            model.selectFrame(index)
+            if selecting {
+                if !selection.insert(frame.id).inserted { selection.remove(frame.id) }
+            } else {
+                model.selectFrame(index)
+            }
         } label: {
             Canvas { context, size in
                 for stroke in strokes
@@ -179,6 +221,11 @@ struct AnimationTimeline: View {
                         .padding(4)
                 }
             }
+            .overlay(alignment: .topLeading) {
+                if selecting && selected {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, MirrorShadeTheme.accent)
+                }
+            }
             .clipShape(shape)
             .overlay(
                 shape.strokeBorder(
@@ -194,6 +241,11 @@ struct AnimationTimeline: View {
         .accessibilityValue(Text(verbatim: model.tag(for: frame)?.name ?? ""))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
+            Button("Select frames", systemImage: "checkmark.circle") {
+                model.isPlaying = false
+                selecting = true
+                selection.insert(frame.id)
+            }
             ForEach(model.tags) { tag in
                 Button(
                     tag.name,

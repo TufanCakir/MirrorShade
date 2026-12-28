@@ -85,6 +85,7 @@ struct GameStudio: View {
     @State private var file: EditorViewModel.ShareRequest?
     @State private var empty = false
     @State private var play = false
+    @State private var useIK = false
     @State private var movingJoint: Int?
     @State private var joint = 1
     @State private var proposed = false
@@ -250,7 +251,9 @@ struct GameStudio: View {
                                 )
                         }
                     }
-                    if options.mode == .rig || options.mode == .particles {
+                    if options.mode == .rig && options.rig.deformation == .free {
+                        cageHandles(geo.size)
+                    } else if options.mode == .rig || options.mode == .particles {
                         handles(geo.size)
                     }
                     if options.mode == .hitboxes {
@@ -451,6 +454,43 @@ struct GameStudio: View {
 
     private var rigControls: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Picker("Mesh deformation", selection: $options.rig.deformation) {
+                Text("Automatic").tag(RigDeformation?.none)
+                Text("Rigid").tag(Optional(RigDeformation.rigid))
+                Text("Weighted").tag(Optional(RigDeformation.weighted))
+                Text("Elastic").tag(Optional(RigDeformation.elastic))
+                Text("Curved").tag(Optional(RigDeformation.curved))
+                Text("Free deformation").tag(Optional(RigDeformation.free))
+            }
+            .onChange(of: options.rig.deformation) {
+                movingJoint = nil
+                options.phase = 0.25
+            }
+            if options.rig.deformation == .free {
+                Text("Drag the grid points to shape the pose.").font(.caption)
+                Button("Reset grid") { options.rig.cage = nil }
+            } else {
+                boneControls
+            }
+            Button("Save rig") {
+                options.rig.boundSide = model.side
+                options.rig.pendingSplit = proposed
+                model.frames[model.currentFrameIndex].skeleton = options.rig
+                model.scheduleAutosave()
+                dismiss()
+            }
+        }
+        .buttonStyle(.bordered)
+    }
+
+    private var boneControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if options.rig.deformation == .elastic {
+                slider("Stretch", Binding(get: { options.rig.stretch ?? 0.18 },
+                                          set: { options.rig.stretch = $0 }), maximum: 0.45)
+            }
+            Toggle("Pose by dragging (IK)", isOn: $useIK)
+                .onChange(of: useIK) { options.phase = useIK ? 0.25 : 0 }
             Button("Suggest joints", systemImage: "figure.arms.open") {
                 let engine = model.studioEngine(options, preview: true)
                 job = Task {
@@ -458,7 +498,12 @@ struct GameStudio: View {
                     do {
                         let rig = try await engine.suggestedRig()
                         try Task.checkCancellation()
-                        options.rig = rig
+                        var suggestion = rig
+                        suggestion.deformation = options.rig.deformation
+                        suggestion.stretch = options.rig.stretch
+                        suggestion.cage = options.rig.cage
+                        options.rig = suggestion
+                        useIK = false
                         options.phase = 0
                         joint = 1
                         proposed = true
@@ -547,7 +592,7 @@ struct GameStudio: View {
                     }
                 }
             }
-            if !options.rig.hasBindings {
+            if !options.rig.hasBindings || [.weighted, .elastic, .curved].contains(options.rig.deformation) {
                 slider("Influence radius", $options.rig.radius, maximum: 0.6)
             }
             if proposed {
@@ -572,13 +617,7 @@ struct GameStudio: View {
                         }
                 )
             }
-            Button("Save rig") {
-                options.rig.boundSide = model.side
-                options.rig.pendingSplit = proposed
-                model.frames[model.currentFrameIndex].skeleton = options.rig
-                model.scheduleAutosave()
-                dismiss()
-            }
+
         }
         .buttonStyle(.bordered)
     }
@@ -627,6 +666,47 @@ struct GameStudio: View {
             }
             Slider(value: angle, in: -90...90).accessibilityLabel(Text(title))
         }
+    }
+
+    private func cageHandles(_ size: CGSize) -> some View {
+        let controls = options.rig.controlPoints
+        let neutral = SpriteRig.neutralCage
+        let t = sin(options.phase * 2 * .pi)
+        let points = controls.indices.map { i in
+            let x = neutral[i].x + (controls[i].x - neutral[i].x) * t
+            let y = neutral[i].y + (controls[i].y - neutral[i].y) * t
+            return CGPoint(x: x * size.width, y: y * size.height)
+        }
+        return Canvas { context, _ in
+            var lines = Path()
+            for i in points.indices {
+                for j in [i + 1, i + 5] where j < 25 && (j == i + 5 || i % 5 < 4) {
+                    lines.move(to: points[i])
+                    lines.addLine(to: points[j])
+                }
+            }
+            context.stroke(lines, with: .color(.cyan.opacity(0.7)), lineWidth: 1)
+            for point in points {
+                let pin = Path(ellipseIn: CGRect(x: point.x-6, y: point.y-6, width: 12, height: 12))
+                context.fill(pin, with: .color(.cyan))
+                context.stroke(pin, with: .color(.black))
+            }
+        }
+        .contentShape(Rectangle())
+        .highPriorityGesture(DragGesture(minimumDistance: 0).onChanged { value in
+            if movingJoint == nil {
+                let q = value.startLocation
+                movingJoint = points.indices.min { a,b in
+                    hypot(points[a].x-q.x, points[a].y-q.y) < hypot(points[b].x-q.x, points[b].y-q.y)
+                }
+            }
+            guard let i = movingJoint, controls.indices.contains(i) else { return }
+            var updated = controls
+            updated[i] = CGPoint(x: min(1,max(0,value.location.x / max(1,size.width))),
+                                 y: min(1,max(0,value.location.y / max(1,size.height))))
+            options.rig.cage = updated
+            options.phase = 0.25
+        }.onEnded { _ in movingJoint = nil })
     }
 
     private func handles(_ size: CGSize) -> some View {
@@ -684,8 +764,13 @@ struct GameStudio: View {
                     if hypot(value.translation.width, value.translation.height)
                         > 2
                     {
-                        options.rig.joints[i] = pos
-                        options.phase = 0
+                        if useIK {
+                            options.phase = 0.25
+                            options.rig.reach(i, target: value.location, size: size)
+                        } else {
+                            options.rig.joints[i] = pos
+                            options.phase = 0
+                        }
                     }
                 }
             }.onEnded { _ in movingJoint = nil }

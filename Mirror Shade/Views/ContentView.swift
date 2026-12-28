@@ -64,12 +64,12 @@ struct ContentView: View {
 
             SideToolbar(model: model)
 
+            if model.showLayerStrip { LayerStrip(model: model) }
+
             EditorCanvas(model: model)
                 .zIndex(-1)
 
-            if model.showLayerStrip {
-                LayerStrip(model: model)
-            } else if model.showTimeline {
+            if model.showTimeline {
                 AnimationTagsBar(model: model)
                 AnimationTimeline(model: model)
             }

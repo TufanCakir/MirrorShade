@@ -25,10 +25,14 @@ Ein Tipp auf den Projektnamen öffnet die Zeichnung. Über den Stift kannst du a
 1. Zeichne eine Figur in Vorderansicht auf transparentem Grund. Lass zwischen Armen und Rumpf möglichst etwas Platz.
 2. Öffne über das Gamepad die Knochenanimation und lass dir Gelenke vorschlagen. Verschiebe die Punkte auf der Vorschau, bevor du die Figur aufteilst.
 3. Die Aufteilung legt einen neuen Frame mit bis zu 15 Körperteil-Ebenen an. Das Original bleibt erhalten. Der bisherige Undo-Verlauf wird dabei geleert.
-4. Tippe auf das Ebenensymbol, um die Ebenenleiste anstelle der Frame-Timeline zu öffnen. Mit **Bewegen → Ebene** verschiebst du nur das ausgewählte Teil.
+4. Tippe auf das Ebenensymbol, um die kompakte Ebenenleiste über der Leinwand ein- oder auszublenden. Mit **Bewegen → Ebene** verschiebst du nur das ausgewählte Teil.
 5. Öffne die Knochenanimation erneut. Wähle ein Gelenk, ändere die Drehung und prüfe die Bewegung mit dem Vorschauregler. Speichere das Rig oder erzeuge Animationsframes.
 
 Die Vorschläge basieren auf Silhouette und Farbkontrasten. Profilansichten, überlappende Gliedmaßen und stilisierte Monster brauchen oft manuelle Korrekturen. Eigene Knochen lassen sich auch ohne automatische Aufteilung anlegen.
+
+Für weiche Figuren wähle **Gewichtet** oder **Elastisch**. Mit aktivierter inverser Kinematik ziehst du am Ende einer Kette, um die Winkel der verbundenen Knochen anzupassen. Die freie Verformung bietet ein eigenes 5 × 5-Gitter.
+
+Zum gemeinsamen Löschen mehrerer Frames drücke lange auf ein Vorschaubild und wähle **Frames auswählen**. Ein langer Druck auf einen Tag bietet das Löschen aller zugehörigen Frames an. Die App fragt vor dem Löschen nach.
 
 ## Für Spiele
 

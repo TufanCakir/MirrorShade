@@ -22,7 +22,7 @@ Exporte verwendet. Bereits exportierte Dateien behalten ihren Namen.
 
 ## Ebenenleiste
 
-Tippe neben dem Auge auf das Ebenensymbol. Die Ebenenleiste ersetzt vorübergehend die Frame-Timeline. Tippe eine Vorschau an, um auf dieser Ebene zu zeichnen. Das Plus legt eine neue Ebene auf der aktuellen Seite des Frames an. Auge und Schloss steuern Sichtbarkeit und Bearbeitbarkeit. Über die drei Punkte erreichst du die ausführliche Verwaltung. Mit dem X kehrst du zur vorherigen Ansicht zurück.
+Tippe neben dem Auge auf das Ebenensymbol. Die Leiste klappt über der Leinwand auf. Die Frame-Timeline bleibt unten sichtbar. Die Miniaturen zeigen belegte Ebenen und die aktive Ebene. Tippe eine Vorschau an, um auf dieser Ebene zu zeichnen. Das Plus legt eine neue Ebene auf der aktuellen Seite des Frames an. Das Auge schaltet die Sichtbarkeit um. Im Menü rechts findest du Sperren, Zusammenführen, Löschen und die ausführliche Verwaltung. Ein weiterer Tipp auf das Ebenensymbol klappt die Leiste zu.
 
 - Die fünf festen Ebenen bleiben auch nach dem Leeren verfügbar. Dazu kommen bis zu zwölf nummerierte Ebenen und bis zu 15 Körperteil-Ebenen. Leerst du eine zusätzliche Ebene, verschwindet sie aus der Leiste.
 - **Nach unten zusammenführen** verschiebt die Striche auf die darunterliegende belegte Ebene. Beide Ebenen müssen sichtbar und entsperrt sein. Schatten und Licht verwenden spezielle Mischmodi. Beim Ebenenwechsel kann sich daher die Darstellung ändern. Undo stellt die ursprüngliche Zuordnung wieder her.
@@ -39,7 +39,19 @@ Tippe neben dem Auge auf das Ebenensymbol. Die Ebenenleiste ersetzt vorübergehe
 5. Für eigene Verzweigungen wähle den Ansatzpunkt und füge einen Knochen hinzu. Ziehe den neuen Endpunkt an seinen Platz. Bis zu 64 Gelenke sind möglich. Du kannst den zuletzt angelegten Knochen entfernen. Ordne im Ebenenmodus einem Knochen eine Zeichenebene zu. Eine Ebene kann jeweils nur einem Knochen direkt folgen.
 6. Speichere das Rig im aktuellen Frame oder erzeuge neue Animationsframes. Die erzeugten Frames enthalten eine gerasterte Ansicht. Für weitere Anpassungen arbeite am aufgeteilten Ausgangsframe. Pro Frame wird ein Rig gespeichert.
 
-Ohne Ebenenzuordnung verformt das Rig die gemeinsame Zeichnung innerhalb des Einflussradius. Mit Zuordnungen bewegen sich die gebundenen Ebenen starr. Nicht zugewiesene Ebenen bleiben stehen. Es gibt keine automatische Gelenkbegrenzung und keine inverse Kinematik. Vorhandene Zwei-Knochen-Rigs behalten ihre bisherigen Drehregler.
+### Verformung und inverse Kinematik
+
+- **Automatisch** bewahrt das Verhalten älterer Rigs. Gebundene Ebenen werden einzeln bewegt. Ohne Zuordnung verformt sich die Zeichnung im Einflussradius.
+- **Starr** bewegt zugewiesene Ebenen als Ganzes. Ohne Zuordnung folgt jeder beeinflusste Netzpunkt dem nächsten Knochen.
+- **Gewichtet** ist die Voreinstellung für neue Rigs. Die sichtbaren Ebenen werden gemeinsam auf ein zusammenhängendes Dreiecksnetz gelegt. Der Einfluss mehrerer Knochen geht am Gelenk ineinander über.
+- **Elastisch** ergänzt eine Längenänderung und zeitversetzte Bewegung. **Kurvenbasiert** biegt die Zeichnung entlang der Knochen.
+- **Freie Verformung** nutzt 25 verschiebbare Punkte ohne Knochen. Der Regler für die Vorschauposition zeigt die Bewegung zwischen Ausgangsform und verformtem Gitter.
+
+Bei aktivierter IK ziehst du das Ende einer Kette. Die Drehungen folgen bis zur nächsten Verzweigung und sind auf ±90 Grad je Knochen begrenzt. Ohne IK verschiebt das Ziehen die Ruheposition eines Gelenks. Extreme Drehungen oder überkreuzte Gitterpunkte können das Netz falten.
+
+### Mehrere Frames löschen
+
+Halte ein Vorschaubild gedrückt oder öffne das FPS-Menü, wähle die Mehrfachauswahl und tippe die gewünschten Frames an. Der Papierkorb zeigt vor der Bestätigung die Anzahl. Halte alternativ einen Tag gedrückt, um alle Frames mit diesem Tag zu löschen. Der Tag bleibt erhalten. Wenn alle Frames entfernt werden, bleibt ein leerer Frame. Beide Aktionen leeren den Undo-Verlauf.
 
 ## Spielwerkzeuge und Export
 

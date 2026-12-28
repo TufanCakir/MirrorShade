@@ -148,12 +148,7 @@ struct SideToolbar: View {
             HStack(spacing: 5) {
                 Image(systemName: layerIcon(model.layer))
 
-                if !compact {
-                    Text(model.layer.displayTitle)
-                        .lineLimit(1)
-                }
-
-                Image(systemName: "chevron.down")
+                Image(systemName: model.showLayerStrip ? "chevron.up" : "chevron.down")
                     .font(.system(size: 9, weight: .bold))
             }
             .font(.system(size: 14, weight: .semibold))

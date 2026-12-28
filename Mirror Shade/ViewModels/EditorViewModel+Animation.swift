@@ -120,12 +120,33 @@ extension EditorViewModel {
     }
 
     func deleteFrame() {
-        cancelFill()
         guard frames.count > 1 else { return }
+        deleteFrames([frames[currentFrameIndex].id])
+    }
+
+    func deleteFrames(_ ids: Set<UUID>) {
+        guard frames.indices.contains(currentFrameIndex), frames.contains(where: { ids.contains($0.id) }) else { return }
+        cancelFill()
         isPlaying = false
-        frames.remove(at: currentFrameIndex)
-        currentFrameIndex = min(currentFrameIndex, frames.count - 1)
-        strokes = frames[currentFrameIndex].strokes
+        syncCurrentFrame()
+        let currentID = frames[currentFrameIndex].id
+        let preceding = frames.prefix(currentFrameIndex).filter { !ids.contains($0.id) }.count
+        var remaining = frames.filter { !ids.contains($0.id) }
+        if remaining.isEmpty {
+            remaining = [AnimationFrame(name: String(localized: "Frame \(1)", locale: Locale(identifier: appLanguage)))]
+        }
+        frames = remaining
+        if let selectedTagID, !remaining.contains(where: { $0.tagID == selectedTagID }) {
+            self.selectedTagID = nil
+        }
+        let next = remaining.firstIndex(where: { $0.id == currentID }) ?? min(preceding, remaining.count - 1)
+        if let selectedTagID, remaining[next].tagID != selectedTagID {
+            currentFrameIndex = remaining.firstIndex(where: { $0.tagID == selectedTagID }) ?? next
+        } else {
+            currentFrameIndex = next
+        }
+        playbackIndex = currentFrameIndex
+        strokes = remaining[currentFrameIndex].strokes
         undoStack.removeAll()
         redoStack.removeAll()
         scheduleAutosave()
