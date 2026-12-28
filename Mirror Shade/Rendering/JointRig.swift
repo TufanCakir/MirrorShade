@@ -3,6 +3,21 @@ import UIKit
 nonisolated extension SpriteRig {
     var hasBindings: Bool { bindings?.contains { $0 != nil } == true }
 
+    func boneName(_ index: Int) -> String? {
+        guard let boneNames, boneNames.indices.contains(index) else {
+            return nil
+        }
+        return boneNames[index]
+    }
+
+    mutating func renameBone(_ index: Int, to name: String) {
+        guard joints.indices.contains(index) else { return }
+        var names = joints.indices.map { boneName($0) }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        names[index] = trimmed.isEmpty ? nil : trimmed
+        boneNames = names
+    }
+
     func parent(_ index: Int) -> Int {
         guard index > 0 else { return 0 }
         if let parents, parents.indices.contains(index),
@@ -41,6 +56,9 @@ nonisolated extension SpriteRig {
         guard joints.count > 2 else { return }
         normalize()
         joints.removeLast()
+        if let boneNames {
+            self.boneNames = Array(boneNames.prefix(joints.count))
+        }
         parents?.removeLast()
         angles?.removeLast()
         bindings?.removeLast()
@@ -57,7 +75,11 @@ nonisolated extension SpriteRig {
         while index > 0 {
             chain.append(index)
             let next = parent(index)
-            if joints.indices.dropFirst().filter({ parent($0) == next }).count > 1 { break }
+            if joints.indices.dropFirst().filter({ parent($0) == next }).count
+                > 1
+            {
+                break
+            }
             index = next
         }
         for _ in 0..<10 {
@@ -69,7 +91,7 @@ nonisolated extension SpriteRig {
                 let pivot = rest[p].applying(transforms[p])
                 let a = atan2(end.y - pivot.y, end.x - pivot.x)
                 let b = atan2(target.y - pivot.y, target.x - pivot.x)
-                let delta = atan2(sin(b-a), cos(b-a)) * 180 / .pi
+                let delta = atan2(sin(b - a), cos(b - a)) * 180 / .pi
                 let value = angle(bone) + delta
                 angles?[bone] = min(90, max(-90, value))
             }

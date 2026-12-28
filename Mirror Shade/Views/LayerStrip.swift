@@ -110,53 +110,88 @@ struct LayerStrip: View {
         let active = model.layer
         let locked = model.locked.contains(active)
         let visible = model.visibleLayers.contains(active)
-        let used = Set(model.strokes.filter { $0.side == model.side }.map(\.layer))
-        let layers = model.editorLayers.filter { $0 == active || used.contains($0) }
+        let used = Set(
+            model.strokes.filter { $0.side == model.side }.map(\.layer)
+        )
+        let layers = model.editorLayers.filter {
+            $0 == active || used.contains($0)
+        }
         HStack(spacing: 4) {
             ScrollViewReader { reader in
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 4) {
                         ForEach(layers) { kind in
-                            Button { model.layer = kind } label: {
+                            Button {
+                                model.layer = kind
+                            } label: {
                                 LayerThumbnail(model: model, kind: kind)
-                                    .opacity(model.visibleLayers.contains(kind) ? 1 : 0.4)
+                                    .opacity(
+                                        model.visibleLayers.contains(kind)
+                                            ? 1 : 0.4
+                                    )
                                     .overlay(alignment: .bottomTrailing) {
-                                        if model.locked.contains(kind) || !model.visibleLayers.contains(kind) {
-                                            Image(systemName: model.locked.contains(kind) ? "lock.fill" : "eye.slash")
-                                                .font(.caption2).padding(3).background(.black.opacity(0.7), in: Circle())
+                                        if model.locked.contains(kind)
+                                            || !model.visibleLayers.contains(
+                                                kind
+                                            )
+                                        {
+                                            Image(
+                                                systemName: model.locked
+                                                    .contains(kind)
+                                                    ? "lock.fill" : "eye.slash"
+                                            )
+                                            .font(.caption2).padding(3)
+                                            .background(
+                                                .black.opacity(0.7),
+                                                in: Circle()
+                                            )
                                         }
                                     }
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                                    .clipShape(
+                                        RoundedRectangle(cornerRadius: 6)
+                                    )
                                     .overlay {
                                         RoundedRectangle(cornerRadius: 6)
-                                            .strokeBorder(kind == active ? MirrorShadeTheme.highlight : .clear, lineWidth: 2)
+                                            .strokeBorder(
+                                                kind == active
+                                                    ? MirrorShadeTheme.highlight
+                                                    : .clear,
+                                                lineWidth: 2
+                                            )
                                     }
                             }
                             .id(kind)
                             .accessibilityLabel(Text(kind.displayTitle))
-                            .accessibilityAddTraits(kind == active ? .isSelected : [])
+                            .accessibilityAddTraits(
+                                kind == active ? .isSelected : []
+                            )
                             .contextMenu { actions(kind) }
                         }
                     }
                 }
-                .frame(height: 40)
+                .frame(height: 36)
                 .onChange(of: active, initial: true) { reader.scrollTo(active) }
             }
             Button("Add layer", systemImage: "plus") { model.createLayer() }
                 .labelStyle(.iconOnly)
                 .disabled(model.nextLayer == nil)
-                .frame(width: 36, height: 40)
-            Button("Visibility", systemImage: visible ? "eye.fill" : "eye.slash") {
+                .frame(width: 36, height: 36)
+            Button(
+                "Visibility",
+                systemImage: visible ? "eye.fill" : "eye.slash"
+            ) {
                 model.toggleVisibility(active)
             }
             .labelStyle(.iconOnly)
-            .frame(width: 36, height: 40)
+            .frame(width: 36, height: 36)
             Menu {
                 actions(active)
-                Button("Manage layers…", systemImage: "square.stack.3d.up") { model.showLayers = true }
+                Button("Manage layers…", systemImage: "square.stack.3d.up") {
+                    model.showLayers = true
+                }
             } label: {
                 Image(systemName: locked ? "lock.fill" : "ellipsis.circle")
-                    .frame(width: 36, height: 40)
+                    .frame(width: 36, height: 36)
             }
             .accessibilityLabel("Manage layers…")
         }
@@ -165,18 +200,28 @@ struct LayerStrip: View {
             Button("Clear", role: .destructive) { model.clearLayer() }
         }
         .disabled(model.isPlaying || model.isDrawing)
-        .padding(4)
-        .background(MirrorShadeTheme.panel, in: RoundedRectangle(cornerRadius: 12))
+        .frame(height: 36)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background(
+            MirrorShadeTheme.panel,
+            in: RoundedRectangle(cornerRadius: 12)
+        )
     }
 
     @ViewBuilder private func actions(_ kind: LayerKind) -> some View {
         let locked = model.locked.contains(kind)
-        Button(locked ? "Unlock layer" : "Lock layer", systemImage: locked ? "lock.open" : "lock.fill") {
+        Button(
+            locked ? "Unlock layer" : "Lock layer",
+            systemImage: locked ? "lock.open" : "lock.fill"
+        ) {
             model.toggleLock(kind)
         }
         if kind == model.layer {
-            Button("Merge down", systemImage: "square.stack.3d.down.right") { model.mergeDown() }
-                .disabled(model.mergeTarget == nil)
+            Button("Merge down", systemImage: "square.stack.3d.down.right") {
+                model.mergeDown()
+            }
+            .disabled(model.mergeTarget == nil)
         }
         Button("Delete layer", systemImage: "trash", role: .destructive) {
             model.layer = kind
@@ -202,7 +247,7 @@ private struct LayerThumbnail: View {
             CGFloat(model.canvasWidth) / CGFloat(model.canvasHeight),
             contentMode: .fit
         )
-        .frame(width: 44, height: 38)
+        .frame(width: 40, height: 34)
         .background(.gray.opacity(0.35))
         .clipped()
     }

@@ -52,31 +52,8 @@ extension EditorViewModel {
                 tagID = tag.id
             }
         }
-        if options.mode == .particles || options.mode == .rig {
-            let name =
-                options.mode == .rig
-                ? String(
-                    localized: "Bone animation",
-                    locale: Locale(identifier: appLanguage)
-                )
-                : String(
-                    localized: "Animated particles",
-                    locale: Locale(identifier: appLanguage)
-                )
-            let tag = AnimationTag(name: name, colorHex: "#BF5AF2")
-            tags.append(tag)
-            tagID = tag.id
-        }
-        if options.mode == .tiles {
-            let tag = AnimationTag(
-                name: String(
-                    localized: "Seamless tiles",
-                    locale: Locale(identifier: appLanguage)
-                ),
-                colorHex: "#34C759"
-            )
-            tags.append(tag)
-            tagID = tag.id
+        if let category = StudioTag(mode: options.mode) {
+            tagID = studioTagID(for: category)
         }
         let generated = images.enumerated().map { n, data in
             let raster = Stroke(

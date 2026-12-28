@@ -88,6 +88,8 @@ struct GameStudio: View {
     @State private var useIK = false
     @State private var movingJoint: Int?
     @State private var joint = 1
+    @State private var renamingBone = false
+    @State private var boneNameDraft = ""
     @State private var proposed = false
 
     private var boxes: [SpriteHitbox] {
@@ -98,6 +100,7 @@ struct GameStudio: View {
 
     private var previewSettings: StudioOptions {
         var value = options
+        value.rig.boneNames = nil
         if value.mode == .variants { value.phase = 0 }
         return value
     }
@@ -251,9 +254,11 @@ struct GameStudio: View {
                                 )
                         }
                     }
-                    if options.mode == .rig && options.rig.deformation == .free {
+                    if options.mode == .rig && options.rig.deformation == .free
+                    {
                         cageHandles(geo.size)
-                    } else if options.mode == .rig || options.mode == .particles {
+                    } else if options.mode == .rig || options.mode == .particles
+                    {
                         handles(geo.size)
                     }
                     if options.mode == .hitboxes {
@@ -483,11 +488,29 @@ struct GameStudio: View {
         .buttonStyle(.bordered)
     }
 
+    private func boneLabel(_ index: Int) -> Text {
+        if let name = options.rig.boneName(index) {
+            return Text(verbatim: name)
+        }
+        if let parts = options.rig.bindings, parts.indices.contains(index),
+            let part = parts[index]
+        {
+            return Text(part.displayTitle)
+        }
+        return Text("Joint \(index + 1)")
+    }
+
     private var boneControls: some View {
         VStack(alignment: .leading, spacing: 10) {
             if options.rig.deformation == .elastic {
-                slider("Stretch", Binding(get: { options.rig.stretch ?? 0.18 },
-                                          set: { options.rig.stretch = $0 }), maximum: 0.45)
+                slider(
+                    "Stretch",
+                    Binding(
+                        get: { options.rig.stretch ?? 0.18 },
+                        set: { options.rig.stretch = $0 }
+                    ),
+                    maximum: 0.45
+                )
             }
             Toggle("Pose by dragging (IK)", isOn: $useIK)
                 .onChange(of: useIK) { options.phase = useIK ? 0.25 : 0 }
@@ -516,16 +539,29 @@ struct GameStudio: View {
             }
             Text("Tap a joint to select it. Drag to correct its position.")
                 .font(.caption)
-            Picker("Joint", selection: $joint) {
-                ForEach(options.rig.joints.indices, id: \.self) { i in
-                    if let parts = options.rig.bindings,
-                        parts.indices.contains(i), let part = parts[i]
-                    {
-                        Text(part.displayTitle).tag(i)
-                    } else {
-                        Text("Joint \(i+1)").tag(i)
+            HStack {
+                Picker("Joint", selection: $joint) {
+                    ForEach(options.rig.joints.indices, id: \.self) { i in
+                        boneLabel(i).tag(i)
                     }
                 }
+                .lineLimit(1)
+                Button("Rename bone", systemImage: "pencil") {
+                    boneNameDraft = options.rig.boneName(joint) ?? ""
+                    renamingBone = true
+                }
+                .labelStyle(.iconOnly)
+            }
+            .alert("Rename bone", isPresented: $renamingBone) {
+                TextField("Name", text: $boneNameDraft)
+                Button("Save") {
+                    options.rig.renameBone(joint, to: boneNameDraft)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(
+                    "Leave the name empty to restore the default. Save the rig to keep your changes."
+                )
             }
             HStack {
                 Button("Add bone", systemImage: "plus") {
@@ -592,7 +628,11 @@ struct GameStudio: View {
                     }
                 }
             }
-            if !options.rig.hasBindings || [.weighted, .elastic, .curved].contains(options.rig.deformation) {
+            if !options.rig.hasBindings
+                || [.weighted, .elastic, .curved].contains(
+                    options.rig.deformation
+                )
+            {
                 slider("Influence radius", $options.rig.radius, maximum: 0.6)
             }
             if proposed {
@@ -680,33 +720,52 @@ struct GameStudio: View {
         return Canvas { context, _ in
             var lines = Path()
             for i in points.indices {
-                for j in [i + 1, i + 5] where j < 25 && (j == i + 5 || i % 5 < 4) {
+                for j in [i + 1, i + 5]
+                where j < 25 && (j == i + 5 || i % 5 < 4) {
                     lines.move(to: points[i])
                     lines.addLine(to: points[j])
                 }
             }
-            context.stroke(lines, with: .color(.cyan.opacity(0.7)), lineWidth: 1)
+            context.stroke(
+                lines,
+                with: .color(.cyan.opacity(0.7)),
+                lineWidth: 1
+            )
             for point in points {
-                let pin = Path(ellipseIn: CGRect(x: point.x-6, y: point.y-6, width: 12, height: 12))
+                let pin = Path(
+                    ellipseIn: CGRect(
+                        x: point.x - 6,
+                        y: point.y - 6,
+                        width: 12,
+                        height: 12
+                    )
+                )
                 context.fill(pin, with: .color(.cyan))
                 context.stroke(pin, with: .color(.black))
             }
         }
         .contentShape(Rectangle())
-        .highPriorityGesture(DragGesture(minimumDistance: 0).onChanged { value in
-            if movingJoint == nil {
-                let q = value.startLocation
-                movingJoint = points.indices.min { a,b in
-                    hypot(points[a].x-q.x, points[a].y-q.y) < hypot(points[b].x-q.x, points[b].y-q.y)
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 0).onChanged { value in
+                if movingJoint == nil {
+                    let q = value.startLocation
+                    movingJoint = points.indices.min { a, b in
+                        hypot(points[a].x - q.x, points[a].y - q.y)
+                            < hypot(points[b].x - q.x, points[b].y - q.y)
+                    }
                 }
-            }
-            guard let i = movingJoint, controls.indices.contains(i) else { return }
-            var updated = controls
-            updated[i] = CGPoint(x: min(1,max(0,value.location.x / max(1,size.width))),
-                                 y: min(1,max(0,value.location.y / max(1,size.height))))
-            options.rig.cage = updated
-            options.phase = 0.25
-        }.onEnded { _ in movingJoint = nil })
+                guard let i = movingJoint, controls.indices.contains(i) else {
+                    return
+                }
+                var updated = controls
+                updated[i] = CGPoint(
+                    x: min(1, max(0, value.location.x / max(1, size.width))),
+                    y: min(1, max(0, value.location.y / max(1, size.height)))
+                )
+                options.rig.cage = updated
+                options.phase = 0.25
+            }.onEnded { _ in movingJoint = nil }
+        )
     }
 
     private func handles(_ size: CGSize) -> some View {
@@ -741,6 +800,27 @@ struct GameStudio: View {
                 context.stroke(pin, with: .color(.black), lineWidth: 2)
             }
         }
+        .overlay {
+            if options.mode == .rig, points.indices.contains(joint),
+                let name = options.rig.boneName(joint)
+            {
+                let point = points[joint]
+                let halfWidth = min(78, size.width / 2)
+                Text(verbatim: name)
+                    .font(.caption.bold())
+                    .lineLimit(1)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.8), in: Capsule())
+                    .frame(maxWidth: halfWidth * 2)
+                    .position(
+                        x: min(size.width - halfWidth, max(halfWidth, point.x)),
+                        y: point.y < 42 ? point.y + 26 : point.y - 26
+                    )
+                    .allowsHitTesting(false)
+            }
+        }
         .contentShape(Rectangle())
         .highPriorityGesture(
             DragGesture(minimumDistance: 0).onChanged { value in
@@ -766,7 +846,11 @@ struct GameStudio: View {
                     {
                         if useIK {
                             options.phase = 0.25
-                            options.rig.reach(i, target: value.location, size: size)
+                            options.rig.reach(
+                                i,
+                                target: value.location,
+                                size: size
+                            )
                         } else {
                             options.rig.joints[i] = pos
                             options.phase = 0

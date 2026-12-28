@@ -40,6 +40,7 @@ nonisolated struct SpriteRig: Codable, Equatable {
         CGPoint(x: 0.5, y: 0.38), CGPoint(x: 0.68, y: 0.52),
         CGPoint(x: 0.79, y: 0.69),
     ]
+    var boneNames: [String?]?
     var parents: [Int]?
     var angles: [Double]?
     var bindings: [LayerKind?]?

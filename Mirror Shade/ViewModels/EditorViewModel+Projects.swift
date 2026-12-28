@@ -30,7 +30,8 @@ extension EditorViewModel {
         let snapshot = syncedFrames
         let hasContent =
             !snapshot.allSatisfy { $0.strokes.isEmpty }
-            || referenceImageData != nil || frames.count > 1 || playground != PlaygroundLayout()
+            || referenceImageData != nil || frames.count > 1
+            || playground != PlaygroundLayout()
         guard explicit || currentProjectID != nil || hasContent else {
             return nil
         }
@@ -187,6 +188,7 @@ extension EditorViewModel {
         selectedTagID =
             tags.contains { $0.id == document.selectedTagID }
             ? document.selectedTagID : nil
+        consolidateStudioTags()
         undoStack.removeAll()
         redoStack.removeAll()
         zoom = 1
