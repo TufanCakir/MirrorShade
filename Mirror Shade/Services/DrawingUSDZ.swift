@@ -5,6 +5,13 @@ import zlib
 nonisolated enum DrawingUSDZ {
     enum Failure: Error { case empty, rendering }
 
+    struct Stroke: Equatable, Sendable {
+        enum Brush: Sendable { case smooth, raise }
+        let brush: Brush
+        let radius: Float
+        let points: [SIMD2<Float>]
+    }
+
     struct Settings: Equatable, Sendable {
         var clip: StudioRig?
         var inflate = false
@@ -13,6 +20,7 @@ nonisolated enum DrawingUSDZ {
         var smoothness: Float = 0.6
         var roughness: Float = 0.5
         var resolution = 256
+        var strokes: [Stroke] = []
     }
 
     static func make(
@@ -24,7 +32,7 @@ nonisolated enum DrawingUSDZ {
     ) throws -> URL {
         let scale = min(
             1,
-            Double(min(256, settings.resolution))
+            Double(min(320, settings.resolution))
                 / Double(max(image.width, image.height))
         )
         let w = max(1, Int(Double(image.width) * scale))
@@ -150,11 +158,69 @@ nonisolated enum DrawingUSDZ {
             uv.append(coord)
             uv.append(coord)
         }
+        // Store strokes in drawing coordinates so changing resolution or depth
+        // replays the same edits on both sides before normals and skinning.
+        for stroke in settings.strokes {
+            try Task.checkCancellation()
+            let r = stroke.radius / unit
+            var weights = [Int: Float]()
+            for point in stroke.points {
+                let center =
+                    SIMD2(point.x, -point.y) / unit + SIMD2(Float(w), Float(h))
+                    / 2
+                let x0 = max(0, Int(floor(center.x - r)))
+                let y0 = max(0, Int(floor(center.y - r)))
+                let x1 = min(w, Int(ceil(center.x + r)))
+                let y1 = min(h, Int(ceil(center.y + r)))
+                guard x0 <= x1, y0 <= y1 else { continue }
+                for y in y0...y1 {
+                    for x in x0...x1 {
+                        let i = y * stride + x
+                        guard used[i] else { continue }
+                        let t =
+                            1 - simd_distance_squared(location(i), center)
+                            / (r * r)
+                        if t > 0 { weights[i] = max(weights[i] ?? 0, t * t) }
+                    }
+                }
+            }
+            for _ in 0..<(stroke.brush == .smooth ? 4 : 1) {
+                try Task.checkCancellation()
+                let previous = positions
+                for (i, weight) in weights {
+                    let j = mapping[i]
+                    var p = previous[j]
+                    switch stroke.brush {
+                    case .raise:
+                        p.z = min(depth, p.z + depth * 0.12 * weight)
+                    case .smooth:
+                        let neighbors =
+                            links[i].isEmpty
+                            ? [i - 1, i + 1, i - stride, i + stride] : links[i]
+                        guard neighbors.count == 2 || links[i].isEmpty else {
+                            continue
+                        }
+                        var mean = SIMD3<Float>.zero
+                        for neighbor in neighbors {
+                            mean += previous[mapping[neighbor]]
+                        }
+                        mean /= Float(neighbors.count)
+                        if links[i].isEmpty {
+                            mean.x = p.x
+                            mean.y = p.y
+                        }
+                        p += (mean - p) * (0.45 * weight)
+                    }
+                    positions[j] = p
+                    positions[j + 1] = [p.x, p.y, -p.z]
+                }
+            }
+        }
         let indices = faces.map { mapping[$0 / 2] + $0 % 2 }
         func tuple(_ v: SIMD3<Float>) -> String { "(\(v.x),\(v.y),\(v.z))" }
         let points = positions.map(tuple)
         var shading = ""
-        if peak > 0 {
+        if peak > 0 || !settings.strokes.isEmpty {
             var normals = [SIMD3<Float>](
                 repeating: .zero,
                 count: positions.count

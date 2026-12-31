@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct StudioGestures: UIViewRepresentable {
+    let paint: ((CGPoint, Bool, Bool) -> Void)?
     let manipulate: Bool
     let pick: (CGPoint) -> Bool
     let move: (CGPoint, CGPoint, Bool) -> Void
@@ -70,7 +71,9 @@ struct StudioGestures: UIViewRepresentable {
         init(_ input: StudioGestures) { self.input = input }
 
         @objc func tap(_ gesture: UITapGestureRecognizer) {
-            if input.manipulate {
+            if let paint = input.paint {
+                paint(gesture.location(in: gesture.view), true, false)
+            } else if input.manipulate {
                 _ = input.pick(gesture.location(in: gesture.view))
             }
         }
@@ -84,6 +87,19 @@ struct StudioGestures: UIViewRepresentable {
                     gesture.view?.bounds.height ?? 0
                 )
                 gesture.setTranslation(.zero, in: gesture.view)
+                return
+            }
+            if let paint = input.paint {
+                let cancelled =
+                    gesture.state == .cancelled || gesture.state == .failed
+                if gesture.state == .began {
+                    paint(
+                        CGPoint(x: point.x - delta.x, y: point.y - delta.y),
+                        false,
+                        false
+                    )
+                }
+                paint(point, cancelled || gesture.state == .ended, cancelled)
                 return
             }
             if gesture.state == .began {

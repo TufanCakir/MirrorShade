@@ -9,7 +9,9 @@ struct StudioSession {
     var timeline = false
     var frame = 0
     var loop = true
-    var wireframe = false
+    enum Surface: Hashable { case original, wireframe, clay }
+    var surface = Surface.original
+    var showCount = false
     var depth: Float = 12
     var zoom: Float = 1
     var pan = SIMD2<Float>.zero
@@ -48,6 +50,11 @@ struct DrawingStudio: View {
     @State private var neutral = false
     @State private var showGrid = true
     @State private var grid = makeGrid()
+    @State private var triangleCount = 0
+    @State private var brush: DrawingUSDZ.Stroke.Brush?
+    @State private var brushRadius: Float = 0.015
+    @State private var samples: [SIMD2<Float>] = []
+    @State private var cursor: CGPoint?
     @State private var draft: StudioRig?
 
     var body: some View {
@@ -82,6 +89,7 @@ struct DrawingStudio: View {
                     }
                 } else {
                     StudioDock(session: $session, selection: $selectedTool) {
+                        brush = nil
                         if !session.rigged { activateRig() }
                         session.timeline = true
                     }
@@ -258,6 +266,167 @@ struct DrawingStudio: View {
         .padding(8)
     }
 
+    @State private var cursorSize: CGFloat = 32
+
+    private var brushControls: some View {
+        VStack(spacing: 0) {
+            Menu {
+                Button("Rotate", systemImage: "rotate.3d") { brush = nil }
+                Button("Smooth", systemImage: "water.waves") {
+                    startBrush(.smooth)
+                }
+                Button("Raise", systemImage: "mountain.2") {
+                    startBrush(.raise)
+                }
+                Picker("Brush size", selection: $brushRadius) {
+                    Text("Small").tag(Float(0.0075))
+                    Text("Medium").tag(Float(0.015))
+                    Text("Large").tag(Float(0.03))
+                }
+            } label: {
+                Image(
+                    systemName: brush == nil
+                        ? "paintbrush"
+                        : brush == .smooth ? "water.waves" : "mountain.2"
+                )
+                .foregroundStyle(
+                    brush == nil ? MirrorShadeTheme.text : Color.orange
+                )
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Sculpt")
+            if brush != nil {
+                Button {
+                    brush = nil
+                } label: {
+                    Image(systemName: "checkmark").frame(width: 44, height: 44)
+                }.accessibilityLabel("Done")
+            }
+            if !session.settings.strokes.isEmpty {
+                Button {
+                    session.settings.strokes.removeLast()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward").frame(
+                        width: 44,
+                        height: 44
+                    )
+                }.accessibilityLabel("Undo brush stroke")
+            }
+        }
+        .background(.regularMaterial, in: Capsule())
+        .padding(8)
+    }
+
+    private func startBrush(_ tool: DrawingUSDZ.Stroke.Brush) {
+        playing = false
+        session.angle = .zero
+        brush = tool
+    }
+
+    private func paint(_ point: CGPoint, _ ended: Bool, _ cancelled: Bool) {
+        defer {
+            if ended {
+                cursor = nil
+                samples.removeAll()
+            }
+        }
+        guard !cancelled, let brush, let content = projection.content,
+            let drawing = entity?.findEntity(named: "Drawing"),
+            let ray = content.ray(through: point, in: .local, to: .scene)
+        else { return }
+        let inverse = simd_inverse(drawing.transformMatrix(relativeTo: nil))
+        let origin = inverse * SIMD4(ray.origin, 1)
+        let direction = inverse * SIMD4(ray.direction, 0)
+        guard abs(direction.z) > 0.00001 else { return }
+        let hit = origin - direction * (origin.z / direction.z)
+        let target = SIMD2(hit.x, hit.y)
+        cursor = point
+        let edge = drawing.convert(
+            position: [hit.x + brushRadius, hit.y, 0],
+            to: nil
+        )
+        if let projected = content.project(point: edge, to: .local) {
+            cursorSize = 2 * abs(projected.x - point.x)
+        }
+        if let last = samples.last {
+            let distance = simd_distance(last, target)
+            let steps = min(256, Int(distance / (brushRadius * 0.25)))
+            if steps > 0 {
+                for i in 1...steps {
+                    samples.append(
+                        last + (target - last) * (Float(i) / Float(steps))
+                    )
+                }
+            }
+        } else {
+            samples.append(target)
+        }
+        if ended {
+            session.settings.strokes.append(
+                .init(brush: brush, radius: brushRadius, points: samples)
+            )
+        }
+    }
+
+    private var paintHandler: ((CGPoint, Bool, Bool) -> Void)? {
+        guard brush != nil else { return nil }
+        return { point, ended, cancelled in paint(point, ended, cancelled) }
+    }
+
+    private var gestureSurface: some View {
+        StudioGestures(
+            paint: paintHandler,
+            manipulate: session.timeline && visible
+                && (editing || posing),
+            pick: { point in
+                picked = overlay?.nearest(point)
+                if let picked {
+                    playing = false
+                    bone = picked
+                }
+                return picked != nil
+            },
+            move: { start, current, ended in
+                guard let picked, let overlay else { return }
+                let moved = overlay.moved(
+                    session.clip,
+                    index: picked,
+                    from: start,
+                    to: current,
+                    editing: editing,
+                    snap: snap
+                )
+                if ended {
+                    if start != current { session.clip = moved }
+                    draft = nil
+                    self.picked = nil
+                } else {
+                    draft = moved
+                }
+            },
+            rotate: { delta in
+                session.angle.width += delta.width / 120
+                session.angle.height += delta.height / 120
+            },
+            translate: { delta, height in
+                guard height > 0 else { return }
+                let scale =
+                    0.76 * tan(Float.pi / 6)
+                    / (Float(height) * session.zoom)
+                session.pan +=
+                    SIMD2(Float(delta.width), -Float(delta.height))
+                    * scale
+            },
+            zoom: { factor in
+                session.zoom = min(
+                    6,
+                    max(0.5, session.zoom * Float(factor))
+                )
+            }
+        )
+    }
+
     private var preview: some View {
         ZStack {
             if let entity {
@@ -291,6 +460,10 @@ struct DrawingStudio: View {
                             as? ModelEntity
                     {
                         var pose = draft ?? session.clip
+                        if brush != nil {
+                            pose.resetPose()
+                            pose.strength = 0
+                        }
                         if neutral && !playing && session.frame == 0 {
                             pose.strength = 0
                         }
@@ -301,7 +474,7 @@ struct DrawingStudio: View {
                         }
                         pose.apply(
                             to: mesh,
-                            frame: session.frame,
+                            frame: brush == nil ? session.frame : 0,
                             restY: rootRestY
                         )
                         overlay?.update(
@@ -328,61 +501,34 @@ struct DrawingStudio: View {
                 .onChange(of: session.frame) {
                     if session.frame != 0 { neutral = false }
                 }
-                .onChange(of: session.wireframe) { _, _ in
+                .onChange(of: session.surface) { _, _ in
                     applyMaterials(entity)
                 }
                 .overlay {
-                    StudioGestures(
-                        manipulate: session.timeline && visible
-                            && (editing || posing),
-                        pick: { point in
-                            picked = overlay?.nearest(point)
-                            if let picked {
-                                playing = false
-                                bone = picked
-                            }
-                            return picked != nil
-                        },
-                        move: { start, current, ended in
-                            guard let picked, let overlay else { return }
-                            let moved = overlay.moved(
-                                session.clip,
-                                index: picked,
-                                from: start,
-                                to: current,
-                                editing: editing,
-                                snap: snap
-                            )
-                            if ended {
-                                if start != current { session.clip = moved }
-                                draft = nil
-                                self.picked = nil
-                            } else {
-                                draft = moved
-                            }
-                        },
-                        rotate: { delta in
-                            session.angle.width += delta.width / 120
-                            session.angle.height += delta.height / 120
-                        },
-                        translate: { delta, height in
-                            guard height > 0 else { return }
-                            let scale =
-                                0.76 * tan(Float.pi / 6)
-                                / (Float(height) * session.zoom)
-                            session.pan +=
-                                SIMD2(Float(delta.width), -Float(delta.height))
-                                * scale
-                        },
-                        zoom: { factor in
-                            session.zoom = min(
-                                6,
-                                max(0.5, session.zoom * Float(factor))
-                            )
-                        }
-                    )
+                    gestureSurface
+                }
+                .overlay {
+                    if let cursor {
+                        Circle().stroke(.orange, lineWidth: 2)
+                            .frame(width: cursorSize, height: cursorSize)
+                            .position(cursor)
+                            .allowsHitTesting(false)
+                    }
                 }
                 .overlay(alignment: .topLeading) { viewportControls }
+                .overlay(alignment: .bottomLeading) {
+                    if session.showCount {
+                        Text("Triangles: \(triangleCount)")
+                            .font(.caption.monospacedDigit())
+                            .padding(8)
+                            .background(.regularMaterial, in: Capsule())
+                            .padding(8)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if !session.timeline { brushControls }
+                }
                 .onDisappear {
                     projection.content = nil
                     draft = nil
@@ -402,6 +548,82 @@ struct DrawingStudio: View {
         .clipped()
     }
 
+    private var resolutionMenu: some View {
+        Menu {
+            Picker(
+                "Mesh Resolution",
+                selection: Binding(
+                    get: { session.settings.resolution },
+                    set: { value in
+                        if session.settings.resolution == 64 && value != 64
+                            && session.surface == .clay
+                        {
+                            session.surface = .original
+                        }
+                        session.settings.resolution = value
+                        if value == 64 {
+                            session.surface = .clay
+                            session.showCount = true
+                        }
+                    }
+                )
+            ) {
+                Text("Low poly · 64").tag(64)
+                Text(verbatim: "128").tag(128)
+                Text(verbatim: "192").tag(192)
+                Text(verbatim: "256").tag(256)
+                Text(verbatim: "320").tag(320)
+            }
+            Toggle("Triangle count", isOn: $session.showCount)
+        } label: {
+            VStack(spacing: 1) {
+                Image(systemName: "square.grid.3x3")
+                Text(session.settings.resolution, format: .number).font(
+                    .caption2
+                )
+            }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Mesh Resolution")
+        .accessibilityValue(
+            session.settings.resolution == 64 && session.surface == .clay
+                ? Text("Low poly preview")
+                : Text(session.settings.resolution, format: .number)
+        )
+    }
+
+    private var surfaceMenu: some View {
+        Menu {
+            Picker("Surface", selection: $session.surface) {
+                Label("Original", systemImage: "cube").tag(
+                    StudioSession.Surface.original
+                )
+                Label("Wireframe", systemImage: "triangleshape").tag(
+                    StudioSession.Surface.wireframe
+                )
+                Label("Gray model", systemImage: "cube.fill").tag(
+                    StudioSession.Surface.clay
+                )
+            }
+            Toggle("Triangle count", isOn: $session.showCount)
+        } label: {
+            Image(
+                systemName: session.surface == .clay
+                    ? "cube.fill" : "triangleshape"
+            )
+            .foregroundStyle(
+                session.surface == .wireframe
+                    ? Color.orange : MirrorShadeTheme.text
+            )
+            .frame(width: 36, height: 34)
+            .background(MirrorShadeTheme.button, in: .rect(cornerRadius: 10))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Surface")
+    }
+
     private var studioToolbar: some View {
         HStack(spacing: 2) {
             Menu {
@@ -412,6 +634,7 @@ struct DrawingStudio: View {
                     )
                 }
                 Button("Rig and animate", systemImage: "figure.stand") {
+                    brush = nil
                     if !session.rigged { activateRig() }
                     session.timeline = true
                 }
@@ -445,33 +668,11 @@ struct DrawingStudio: View {
                 .contentShape(Rectangle())
             }
             Spacer(minLength: 0)
-            Menu {
-                Picker(
-                    "Mesh Resolution",
-                    selection: $session.settings.resolution
-                ) {
-                    Text(verbatim: "128").tag(128)
-                    Text(verbatim: "256").tag(256)
-                }
-            } label: {
-                VStack(spacing: 1) {
-                    Image(systemName: "square.grid.3x3")
-                    Text(session.settings.resolution, format: .number).font(
-                        .caption2
-                    )
-                }
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Mesh Resolution")
-            .accessibilityValue(
-                Text(session.settings.resolution, format: .number)
-            )
-            toolbarButton("Wireframe", "view.3d", active: session.wireframe) {
-                session.wireframe.toggle()
-            }
+            resolutionMenu
+            surfaceMenu
             toolbarButton("Reset view", "arrow.counterclockwise") {
                 resetView()
+                if brush != nil { session.angle = .zero }
             }
             toolbarButton("RealityKit game (ZIP)", "archivebox") {
                 Task { await present(.kit) }
@@ -550,13 +751,39 @@ struct DrawingStudio: View {
         .help(title)
     }
 
+    private func countTriangles(_ node: Entity) -> Int {
+        var count = 0
+        if let mesh = node.components[ModelComponent.self]?.mesh {
+            for model in mesh.contents.models {
+                for part in model.parts {
+                    count += (part.triangleIndices?.count ?? 0) / 3
+                }
+            }
+        }
+        for child in node.children { count += countTriangles(child) }
+        return count
+    }
+
     private func applyMaterials(_ node: Entity) {
         if var component = node.components[ModelComponent.self] {
-            if session.wireframe {
-                materials[node.id] = component.materials
-                var material = UnlitMaterial(color: .cyan)
-                material.triangleFillMode = .lines
-                component.materials = component.materials.map { _ in material }
+            if session.surface != .original {
+                if materials[node.id] == nil {
+                    materials[node.id] = component.materials
+                }
+                if session.surface == .wireframe {
+                    var material = UnlitMaterial(color: .systemOrange)
+                    material.triangleFillMode = .lines
+                    component.materials = component.materials.map { _ in
+                        material
+                    }
+                } else {
+                    let clay = SimpleMaterial(
+                        color: .lightGray,
+                        roughness: 0.95,
+                        isMetallic: false
+                    )
+                    component.materials = component.materials.map { _ in clay }
+                }
             } else if let original = materials.removeValue(forKey: node.id) {
                 component.materials = original
             }
@@ -637,7 +864,8 @@ struct DrawingStudio: View {
             root.addChild(centered)
             try Task.checkCancellation()
             materials.removeAll()
-            if session.wireframe { applyMaterials(root) }
+            triangleCount = countTriangles(root)
+            if session.surface != .original { applyMaterials(root) }
             let mesh = drawing.findEntity(named: "Drawing") as? ModelEntity
             rootRestY = mesh?.jointTransforms.first?.translation.y ?? 0
             overlay = nil
