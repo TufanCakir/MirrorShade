@@ -38,6 +38,7 @@ struct StudioDock: View {
     @Binding var session: StudioSession
     @Binding var selection: StudioTool?
 
+    let openSculpt: () -> Void
     let openTimeline: () -> Void
 
     var body: some View {
@@ -47,6 +48,9 @@ struct StudioDock: View {
                 Divider().overlay(MirrorShadeTheme.divider)
             }
             HStack(spacing: 4) {
+                Button(action: openSculpt) {
+                    EditorToolLabel(icon: "paintbrush", title: "Sculpt")
+                }
                 Button(action: openTimeline) {
                     EditorToolLabel(
                         icon: "figure.stand",

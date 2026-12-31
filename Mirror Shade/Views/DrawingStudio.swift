@@ -77,7 +77,11 @@ struct DrawingStudio: View {
     @State private var triangleCount = 0
     @State private var brush: DrawingUSDZ.Stroke.Brush?
     @State private var brushRadius: Float = 0.015
-    @State private var samples: [SIMD2<Float>] = []
+    @State private var sculpting = false
+    @State private var brushStrength: Float = 0.75
+    @State private var samples: [DrawingUSDZ.Hit] = []
+    @State private var surface: DrawingUSDZ.Surface?
+    @State private var grabPoint: SIMD3<Float>?
     @State private var cursor: CGPoint?
     @State private var draft: StudioRig?
 
@@ -111,8 +115,18 @@ struct DrawingStudio: View {
                         posing = false
                         session.timeline = false
                     }
+                } else if sculpting {
+                    sculptDock
                 } else {
-                    StudioDock(session: $session, selection: $selectedTool) {
+                    StudioDock(
+                        session: $session,
+                        selection: $selectedTool,
+                        openSculpt: {
+                            playing = false
+                            brush = .smooth
+                            sculpting = true
+                        }
+                    ) {
                         brush = nil
                         if !session.rigged { activateRig() }
                         session.timeline = true
@@ -292,108 +306,179 @@ struct DrawingStudio: View {
 
     @State private var cursorSize: CGFloat = 32
 
-    private var brushControls: some View {
-        VStack(spacing: 0) {
-            Menu {
-                Button("Rotate", systemImage: "rotate.3d") { brush = nil }
-                ForEach(DrawingUSDZ.Stroke.Brush.allCases, id: \.self) { tool in
-                    Button {
-                        startBrush(tool)
-                    } label: {
-                        Label(tool.title, systemImage: tool.symbol)
-                    }
-                }
-                Picker("Brush size", selection: $brushRadius) {
-                    Text("Small").tag(Float(0.0075))
-                    Text("Medium").tag(Float(0.015))
-                    Text("Large").tag(Float(0.03))
-                }
-            } label: {
-                Image(systemName: brush?.symbol ?? "paintbrush")
-                    .foregroundStyle(
-                        brush == nil ? MirrorShadeTheme.text : Color.orange
-                    )
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(brush?.title ?? "Sculpt")
-            if brush != nil {
+    private var sculptDock: some View {
+        EditorDock {
+            HStack(spacing: 4) {
                 Button {
                     brush = nil
+                    sculpting = false
                 } label: {
-                    Image(systemName: "checkmark").frame(width: 44, height: 44)
-                }.accessibilityLabel("Done")
-            }
-            if !session.settings.strokes.isEmpty {
+                    EditorToolLabel(icon: "checkmark", title: "Done")
+                }
+                EditorToolRow {
+                    Button {
+                        brush = nil
+                    } label: {
+                        EditorToolLabel(
+                            icon: "rotate.3d",
+                            title: "Rotate",
+                            selected: brush == nil
+                        )
+                    }
+                    ForEach(DrawingUSDZ.Stroke.Brush.allCases, id: \.self) {
+                        tool in
+                        Button {
+                            brush = brush == tool ? nil : tool
+                        } label: {
+                            EditorToolLabel(
+                                icon: tool.symbol,
+                                title: tool.title,
+                                selected: brush == tool
+                            )
+                        }
+                        .accessibilityAddTraits(
+                            brush == tool ? .isSelected : []
+                        )
+                    }
+                }
                 Button {
-                    session.settings.strokes.removeLast()
+                    if !session.settings.strokes.isEmpty {
+                        session.settings.strokes.removeLast()
+                    }
                 } label: {
-                    Image(systemName: "arrow.uturn.backward").frame(
-                        width: 44,
-                        height: 44
+                    EditorToolLabel(
+                        icon: "arrow.uturn.backward",
+                        title: "Undo brush stroke"
                     )
-                }.accessibilityLabel("Undo brush stroke")
+                }
+                .disabled(session.settings.strokes.isEmpty)
+                .opacity(session.settings.strokes.isEmpty ? 0.4 : 1)
             }
+            HStack(spacing: 6) {
+                Text(brush?.title ?? "Rotate")
+                    .font(.caption.bold())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(width: 76, alignment: .leading)
+                Image(systemName: "circle.dotted").accessibilityHidden(true)
+                Slider(value: $brushRadius, in: 0.004...0.04, step: 0.001) {
+                    Text("Brush size")
+                }
+                Image(systemName: "dial.medium").accessibilityHidden(true)
+                Slider(value: $brushStrength, in: 0.05...1, step: 0.05) {
+                    Text("Strength")
+                }
+                Text(
+                    brushStrength,
+                    format: .percent.precision(.fractionLength(0))
+                )
+                .font(.caption.monospacedDigit())
+                .frame(minWidth: 38)
+            }
+            .padding(.horizontal, 4)
         }
-        .background(.regularMaterial, in: Capsule())
-        .padding(8)
-    }
-
-    private func startBrush(_ tool: DrawingUSDZ.Stroke.Brush) {
-        playing = false
-        session.angle = .zero
-        brush = tool
     }
 
     private func paint(_ point: CGPoint, _ ended: Bool, _ cancelled: Bool) {
         defer {
             if ended {
                 cursor = nil
+                grabPoint = nil
                 samples.removeAll()
             }
         }
         guard !cancelled, let brush, let content = projection.content,
+            let surface,
             let drawing = entity?.findEntity(named: "Drawing"),
             let ray = content.ray(through: point, in: .local, to: .scene)
         else { return }
-        let inverse = simd_inverse(drawing.transformMatrix(relativeTo: nil))
+        let transform = drawing.transformMatrix(relativeTo: nil)
+        let inverse = simd_inverse(transform)
         let origin = inverse * SIMD4(ray.origin, 1)
         let direction = inverse * SIMD4(ray.direction, 0)
-        guard abs(direction.z) > 0.00001 else { return }
-        let hit = origin - direction * (origin.z / direction.z)
-        let target = SIMD2(hit.x, hit.y)
-        cursor = point
-        let edge = drawing.convert(
-            position: [hit.x + brushRadius, hit.y, 0],
-            to: nil
-        )
-        if let projected = content.project(point: edge, to: .local) {
-            cursorSize = 2 * abs(projected.x - point.x)
-        }
-        if brush == .move {
-            if samples.isEmpty { samples = [target] }
-            guard ended, let start = samples.first,
-                simd_distance(start, target) > 0.00001
-            else { return }
-            samples.append(target)
-        } else if let last = samples.last {
-            let distance = simd_distance(last, target)
-            let steps = min(256, Int(distance / (brushRadius * 0.25)))
-            if steps > 0 {
-                for i in 1...steps {
-                    samples.append(
-                        last + (target - last) * (Float(i) / Float(steps))
-                    )
-                }
-            }
-        } else {
-            samples.append(target)
-        }
-        if ended {
-            session.settings.strokes.append(
-                .init(brush: brush, radius: brushRadius, points: samples)
+        let scale = SIMD3<Float>(1, 1, session.depth / 12)
+        let depth = session.depth / 1000
+        var drag = SIMD3<Float>.zero
+        if brush == .move, let grabPoint {
+            // Drag on a camera-facing plane so a finger can leave the silhouette.
+            guard abs(ray.direction.z) > 0.00001 else { return }
+            let target =
+                ray.origin + ray.direction
+                * ((grabPoint.z - ray.origin.z) / ray.direction.z)
+            let delta = inverse * SIMD4(target - grabPoint, 0)
+            drag = SIMD3(delta.x, delta.y, delta.z) * scale
+        } else if let hit = surface.hit(
+            origin: SIMD3(origin.x, origin.y, origin.z),
+            direction: SIMD3(direction.x, direction.y, direction.z)
+        ) {
+            let sample = DrawingUSDZ.Hit(
+                point: hit.point * scale,
+                normal: simd_normalize(hit.normal / scale),
+                side: hit.side
             )
+            let world = drawing.convert(position: hit.point, to: nil)
+            if brush == .move { grabPoint = world }
+            let radius =
+                brushRadius
+                * simd_length(
+                    SIMD3(
+                        transform.columns.0.x,
+                        transform.columns.0.y,
+                        transform.columns.0.z
+                    )
+                )
+            if let edge = content.project(
+                point: world + SIMD3(radius, 0, 0),
+                to: .local
+            ) {
+                cursorSize = 2 * abs(edge.x - point.x)
+            }
+            if let last = samples.last, last.side == sample.side {
+                let distance = simd_distance(last.point, sample.point)
+                if distance > brushRadius * 0.15 {
+                    // Fill short gaps between touch events without bridging distant surfaces.
+                    if distance < brushRadius * 3
+                        && simd_dot(last.normal, sample.normal) > 0.7
+                    {
+                        let steps = max(
+                            1,
+                            Int(ceil(distance / (brushRadius * 0.35)))
+                        )
+                        for i in 1..<steps {
+                            let t = Float(i) / Float(steps)
+                            samples.append(
+                                .init(
+                                    point: last.point
+                                        + (sample.point - last.point) * t,
+                                    normal: simd_normalize(
+                                        last.normal
+                                            + (sample.normal - last.normal) * t
+                                    ),
+                                    side: sample.side
+                                )
+                            )
+                        }
+                    }
+                    samples.append(sample)
+                }
+            } else {
+                samples.append(sample)
+            }
         }
+        cursor = point
+        guard ended, !samples.isEmpty,
+            brush != .move || simd_length(drag) > 0.00001
+        else { return }
+        session.settings.strokes.append(
+            .init(
+                brush: brush,
+                radius: brushRadius,
+                strength: brushStrength,
+                depth: depth,
+                points: samples,
+                drag: drag
+            )
+        )
     }
 
     private var paintHandler: ((CGPoint, Bool, Bool) -> Void)? {
@@ -487,7 +572,7 @@ struct DrawingStudio: View {
                             as? ModelEntity
                     {
                         var pose = draft ?? session.clip
-                        if brush != nil {
+                        if sculpting {
                             pose.resetPose()
                             pose.strength = 0
                         }
@@ -501,7 +586,7 @@ struct DrawingStudio: View {
                         }
                         pose.apply(
                             to: mesh,
-                            frame: brush == nil ? session.frame : 0,
+                            frame: sculpting ? 0 : session.frame,
                             restY: rootRestY
                         )
                         overlay?.update(
@@ -553,9 +638,7 @@ struct DrawingStudio: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .overlay(alignment: .topTrailing) {
-                    if !session.timeline { brushControls }
-                }
+
                 .onDisappear {
                     projection.content = nil
                     draft = nil
@@ -661,6 +744,7 @@ struct DrawingStudio: View {
                     )
                 }
                 Button("Rig and animate", systemImage: "figure.stand") {
+                    sculpting = false
                     brush = nil
                     if !session.rigged { activateRig() }
                     session.timeline = true
@@ -699,7 +783,7 @@ struct DrawingStudio: View {
             surfaceMenu
             toolbarButton("Reset view", "arrow.counterclockwise") {
                 resetView()
-                if brush != nil { session.angle = .zero }
+
             }
             toolbarButton("RealityKit game (ZIP)", "archivebox") {
                 Task { await present(.kit) }
@@ -874,7 +958,10 @@ struct DrawingStudio: View {
             ).cgImage
         do {
             if entity != nil { try await Task.sleep(for: .milliseconds(300)) }
-            let url = try await makeFile(millimeters: 12, previewOnly: true)
+            let (url, geometry) = try await generateFile(
+                millimeters: 12,
+                previewOnly: true
+            )
             defer {
                 try? FileManager.default.removeItem(
                     at: url.deletingLastPathComponent()
@@ -908,6 +995,7 @@ struct DrawingStudio: View {
             // Keep the camera and rendering surface alive across mesh rebuilds.
             previewRoot.children.removeAll()
             previewRoot.addChild(root)
+            surface = geometry
             entity = root
         } catch DrawingUSDZ.Failure.empty {
             guard !Task.isCancelled else { return }
@@ -923,11 +1011,20 @@ struct DrawingStudio: View {
 
     private func makeFile(
         millimeters: Float,
+        format: StudioExport = .usdz
+    ) async throws -> URL {
+        try await generateFile(
+            millimeters: millimeters,
+            format: format,
+            previewOnly: false
+        ).0
+    }
+
+    private func generateFile(
+        millimeters: Float,
         format: StudioExport = .usdz,
-        previewOnly: Bool = false
-    )
-        async throws -> URL
-    {
+        previewOnly: Bool
+    ) async throws -> (URL, DrawingUSDZ.Surface?) {
         guard let image else { throw DrawingUSDZ.Failure.rendering }
         let name = String(model.safeProjectName.prefix(50))
         let meters = millimeters / 1000
@@ -935,20 +1032,23 @@ struct DrawingStudio: View {
         if session.rigged && !previewOnly { settings.clip = session.clip }
         let options = settings
         let work = Task.detached(priority: .userInitiated) {
+            var geometry: DrawingUSDZ.Surface?
             let source = try DrawingUSDZ.make(
                 image,
                 depth: meters,
                 name: name,
                 settings: options,
-                sourceFiles: format.usesSourceFiles
+                sourceFiles: format.usesSourceFiles,
+                capture: previewOnly ? { geometry = $0 } : nil
             )
-            return try await format.convert(source, name: name)
+            return (try await format.convert(source, name: name), geometry)
         }
-        return try await withTaskCancellationHandler {
+        let result = try await withTaskCancellationHandler {
             try await work.value
         } onCancel: {
             work.cancel()
         }
+        return result
     }
 
     @ViewBuilder

@@ -11,7 +11,92 @@ nonisolated enum DrawingUSDZ {
         }
         let brush: Brush
         let radius: Float
-        let points: [SIMD2<Float>]
+        let strength: Float
+        let depth: Float
+        let points: [Hit]
+        var drag = SIMD3<Float>.zero
+    }
+
+    struct Hit: Equatable, Sendable {
+        enum Side: Sendable { case front, back, rim }
+        let point: SIMD3<Float>
+        let normal: SIMD3<Float>
+        let side: Side
+    }
+
+    // Test only nearby blocks of quads. This uses the same unsmoothed triangle
+    // planes as the rendered surface, independent of collision shapes or bones.
+    struct Surface: Sendable {
+        let vertices: [SIMD3<Float>]
+        let indices: [Int]
+        private var blocks: [(Range<Int>, SIMD3<Float>, SIMD3<Float>)] = []
+
+        init(vertices: [SIMD3<Float>], indices: [Int]) {
+            self.vertices = vertices
+            self.indices = indices
+            for first in stride(from: 0, to: indices.count, by: 256) {
+                let range = first..<min(first + 256, indices.count)
+                var low = vertices[indices[first]]
+                var high = low
+                for index in range {
+                    let p = vertices[indices[index]]
+                    low = simd_min(low, p)
+                    high = simd_max(high, p)
+                }
+                blocks.append((range, low, high))
+            }
+        }
+
+        func hit(origin: SIMD3<Float>, direction: SIMD3<Float>) -> Hit? {
+            var nearest = Float.infinity
+            var result: Hit?
+            var inverse = direction
+            for axis in 0..<3 {
+                inverse[axis] =
+                    abs(direction[axis]) < 1e-10 ? 1e10 : 1 / direction[axis]
+            }
+            for (range, low, high) in blocks {
+                let a = (low - 0.000001 - origin) * inverse
+                let b = (high + 0.000001 - origin) * inverse
+                guard
+                    max(0, simd_min(a, b).max())
+                        <= min(nearest, simd_max(a, b).min())
+                else { continue }
+                for i in stride(
+                    from: range.lowerBound,
+                    to: range.upperBound,
+                    by: 4
+                ) {
+                    let v = vertices[indices[i]]
+                    let offset = origin - v
+                    for k in 1...2 {
+                        let e = vertices[indices[i + k]] - v
+                        let f = vertices[indices[i + k + 1]] - v
+                        let p = simd_cross(direction, f)
+                        let det = simd_dot(e, p)
+                        guard det > 1e-12 else { continue }
+                        let u = simd_dot(offset, p) / det
+                        guard u >= 0, u <= 1 else { continue }
+                        let q = simd_cross(offset, e)
+                        let w = simd_dot(direction, q) / det
+                        guard w >= 0, u + w <= 1 else { continue }
+                        let t = simd_dot(f, q) / det
+                        guard t >= 0, t < nearest else { continue }
+                        nearest = t
+                        let rim = indices[i] % 2 != indices[i + 1] % 2
+                        result = Hit(
+                            point: origin + direction * t,
+                            normal: simd_normalize(simd_cross(e, f)),
+                            side: rim
+                                ? .rim
+                                : (indices[i].isMultiple(of: 2)
+                                    ? .front : .back)
+                        )
+                    }
+                }
+            }
+            return result
+        }
     }
 
     struct Settings: Equatable, Sendable {
@@ -30,7 +115,8 @@ nonisolated enum DrawingUSDZ {
         depth: Float,
         name: String,
         settings: Settings,
-        sourceFiles: Bool = false
+        sourceFiles: Bool = false,
+        capture: ((Surface) -> Void)? = nil
     ) throws -> URL {
         let scale = min(
             1,
@@ -160,86 +246,92 @@ nonisolated enum DrawingUSDZ {
             uv.append(coord)
             uv.append(coord)
         }
-        // Store strokes in drawing coordinates so changing resolution or depth
-        // replays the same edits on both sides before normals and skinning.
+        // Replay in the physical dimensions used when the stroke was made.
+        // Front and back retain separate vertices. A rim stroke moves the edge.
         for stroke in settings.strokes {
             try Task.checkCancellation()
-            guard let start = stroke.points.first, let end = stroke.points.last,
-                stroke.radius > 0
+            guard !stroke.points.isEmpty, stroke.radius > 0, stroke.strength > 0
             else { continue }
-            // Bound displacement to keep neighboring vertices from folding over.
-            let delta = end - start
+            let scale = SIMD3<Float>(1, 1, stroke.depth / depth)
             let limit = stroke.radius * 0.45
-            let drag = delta * (limit / max(limit, simd_length(delta)))
-            let centers = stroke.brush == .move ? [start] : stroke.points
-            let radiusSquared = stroke.radius * stroke.radius
-
-            // Index the stroke, not the original grid. Later brushes must hit
-            // vertices at their new positions after moving or inflating them.
-            func cell(_ point: SIMD2<Float>) -> SIMD2<Int> {
+            let drag =
+                stroke.drag * (limit / max(limit, simd_length(stroke.drag)))
+            func cell(_ p: SIMD3<Float>) -> SIMD2<Int> {
                 SIMD2(
-                    Int(floor(point.x / stroke.radius)),
-                    Int(floor(point.y / stroke.radius))
+                    Int(floor(p.x / stroke.radius)),
+                    Int(floor(p.y / stroke.radius))
                 )
             }
-            var bins: [SIMD2<Int>: [SIMD2<Float>]] = [:]
-            for center in centers {
-                let key = cell(center)
+            var bins: [SIMD2<Int>: [Hit]] = [:]
+            for sample in stroke.points {
+                let key = cell(sample.point)
                 for y in -1...1 {
                     for x in -1...1 {
-                        bins[key &+ SIMD2(x, y), default: []].append(center)
+                        bins[key &+ SIMD2(x, y), default: []].append(sample)
                     }
                 }
             }
-            var hits: [(index: Int, weight: Float, radial: SIMD2<Float>)] = []
-            var weightedHeight: Float = 0
-            var totalWeight: Float = 0
+            var hits: [(Int, Int, Float, Hit)] = []
+            var heights = [Float](repeating: 0, count: 3)
+            var totals = heights
+            var axes = [SIMD3<Float>](repeating: .zero, count: 3)
             for i in active {
-                let p = positions[mapping[i]]
-                let point = SIMD2(p.x, p.y)
-                guard let candidates = bins[cell(point)] else { continue }
-                var best = radiusSquared
-                var radial = SIMD2<Float>.zero
-                for center in candidates {
-                    let offset = point - center
-                    let distance = simd_length_squared(offset)
-                    if distance < best {
-                        best = distance
-                        radial = offset
+                for side in 0...1 {
+                    let j = mapping[i] + side
+                    let p = positions[j] * scale
+                    guard let candidates = bins[cell(p)] else { continue }
+                    var best = stroke.radius * stroke.radius
+                    var closest: Hit?
+                    for sample in candidates {
+                        var offset = p - sample.point
+                        switch sample.side {
+                        case .front: if side != 0 { continue }
+                        case .back: if side != 1 { continue }
+                        case .rim:
+                            guard !links[i].isEmpty else { continue }
+                            offset.z = 0
+                        }
+                        let d = simd_length_squared(offset)
+                        if d < best {
+                            best = d
+                            closest = sample
+                        }
                     }
+                    guard let hit = closest else { continue }
+                    let t = 1 - best / (stroke.radius * stroke.radius)
+                    let weight = t * t
+                    let group = hit.side == .rim ? 2 : side
+                    if totals[group] == 0 { axes[group] = hit.normal }
+                    heights[group] += simd_dot(p, axes[group]) * weight
+                    totals[group] += weight
+                    hits.append((i, j, weight, hit))
                 }
-                guard best < radiusSquared else { continue }
-                let t = 1 - best / radiusSquared
-                let weight = t * t
-                hits.append((i, weight, radial))
-                weightedHeight += p.z * weight
-                totalWeight += weight
             }
-            guard totalWeight > 0 else { continue }
-            let plane = weightedHeight / totalWeight
             for _ in 0..<(stroke.brush == .smooth ? 4 : 1) {
                 try Task.checkCancellation()
                 let previous = positions
-                for (i, weight, radial) in hits {
-                    let j = mapping[i]
-                    var p = previous[j]
+                for (i, j, falloff, hit) in hits {
+                    let side = j % 2
+                    let weight = falloff * stroke.strength
+                    var p = previous[j] * scale
+                    let amount = min(stroke.depth * 0.12, stroke.radius * 0.2)
                     switch stroke.brush {
-                    case .raise:
-                        p.z = min(depth, p.z + depth * 0.12 * weight)
-                    case .lower:
-                        p.z = max(
-                            min(p.z, depth * 0.01),
-                            p.z - depth * 0.12 * weight
-                        )
+                    case .raise, .lower:
+                        let sign: Float = stroke.brush == .raise ? 1 : -1
+                        p += hit.normal * (sign * amount * weight)
                     case .move:
-                        p.x += drag.x * weight
-                        p.y += drag.y * weight
+                        p += drag * weight
                     case .flatten:
-                        p.z += (plane - p.z) * weight
+                        let group = hit.side == .rim ? 2 : side
+                        let axis = axes[group]
+                        let plane = heights[group] / totals[group]
+                        p += axis * ((plane - simd_dot(p, axis)) * weight)
                     case .inflate:
-                        p.x += radial.x * 0.35 * weight
-                        p.y += radial.y * 0.35 * weight
-                        p.z = min(depth, p.z + depth * 0.18 * weight)
+                        var radial = p - hit.point
+                        if hit.side == .rim { radial.z = 0 }
+                        p +=
+                            (radial * 0.35 + hit.normal * (amount * 1.5))
+                            * weight
                     case .smooth:
                         let neighbors =
                             links[i].isEmpty
@@ -249,21 +341,18 @@ nonisolated enum DrawingUSDZ {
                         }
                         var mean = SIMD3<Float>.zero
                         for neighbor in neighbors {
-                            mean += previous[mapping[neighbor]]
+                            mean += previous[mapping[neighbor] + side]
                         }
-                        mean /= Float(neighbors.count)
-                        if links[i].isEmpty {
-                            mean.x = p.x
-                            mean.y = p.y
-                        }
+                        mean = mean * scale / Float(neighbors.count)
                         p += (mean - p) * (0.45 * weight)
                     }
-                    positions[j] = p
-                    positions[j + 1] = [p.x, p.y, -p.z]
+                    p.z = side == 0 ? max(0.000001, p.z) : min(-0.000001, p.z)
+                    positions[j] = p / scale
                 }
             }
         }
         let indices = faces.map { mapping[$0 / 2] + $0 % 2 }
+        capture?(Surface(vertices: positions, indices: indices))
         func tuple(_ v: SIMD3<Float>) -> String { "(\(v.x),\(v.y),\(v.z))" }
         let points = positions.map(tuple)
         var shading = ""
