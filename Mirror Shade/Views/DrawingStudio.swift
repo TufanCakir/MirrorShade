@@ -2,6 +2,30 @@ import QuickLook
 import RealityKit
 import SwiftUI
 
+extension DrawingUSDZ.Stroke.Brush {
+    fileprivate var title: LocalizedStringKey {
+        switch self {
+        case .smooth: "Smooth"
+        case .raise: "Raise"
+        case .lower: "Lower surface"
+        case .move: "Move"
+        case .flatten: "Flatten"
+        case .inflate: "Inflate"
+        }
+    }
+
+    fileprivate var symbol: String {
+        switch self {
+        case .smooth: "water.waves"
+        case .raise: "mountain.2"
+        case .lower: "arrow.down.to.line"
+        case .move: "arrow.up.and.down.and.arrow.left.and.right"
+        case .flatten: "rectangle.compress.vertical"
+        case .inflate: "arrow.up.left.and.arrow.down.right"
+        }
+    }
+}
+
 struct StudioSession {
     var settings = DrawingUSDZ.Settings()
     var clip = StudioRig()
@@ -272,11 +296,12 @@ struct DrawingStudio: View {
         VStack(spacing: 0) {
             Menu {
                 Button("Rotate", systemImage: "rotate.3d") { brush = nil }
-                Button("Smooth", systemImage: "water.waves") {
-                    startBrush(.smooth)
-                }
-                Button("Raise", systemImage: "mountain.2") {
-                    startBrush(.raise)
+                ForEach(DrawingUSDZ.Stroke.Brush.allCases, id: \.self) { tool in
+                    Button {
+                        startBrush(tool)
+                    } label: {
+                        Label(tool.title, systemImage: tool.symbol)
+                    }
                 }
                 Picker("Brush size", selection: $brushRadius) {
                     Text("Small").tag(Float(0.0075))
@@ -284,18 +309,14 @@ struct DrawingStudio: View {
                     Text("Large").tag(Float(0.03))
                 }
             } label: {
-                Image(
-                    systemName: brush == nil
-                        ? "paintbrush"
-                        : brush == .smooth ? "water.waves" : "mountain.2"
-                )
-                .foregroundStyle(
-                    brush == nil ? MirrorShadeTheme.text : Color.orange
-                )
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+                Image(systemName: brush?.symbol ?? "paintbrush")
+                    .foregroundStyle(
+                        brush == nil ? MirrorShadeTheme.text : Color.orange
+                    )
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
-            .accessibilityLabel("Sculpt")
+            .accessibilityLabel(brush?.title ?? "Sculpt")
             if brush != nil {
                 Button {
                     brush = nil
@@ -349,7 +370,13 @@ struct DrawingStudio: View {
         if let projected = content.project(point: edge, to: .local) {
             cursorSize = 2 * abs(projected.x - point.x)
         }
-        if let last = samples.last {
+        if brush == .move {
+            if samples.isEmpty { samples = [target] }
+            guard ended, let start = samples.first,
+                simd_distance(start, target) > 0.00001
+            else { return }
+            samples.append(target)
+        } else if let last = samples.last {
             let distance = simd_distance(last, target)
             let steps = min(256, Int(distance / (brushRadius * 0.25)))
             if steps > 0 {

@@ -6,7 +6,9 @@ nonisolated enum DrawingUSDZ {
     enum Failure: Error { case empty, rendering }
 
     struct Stroke: Equatable, Sendable {
-        enum Brush: Sendable { case smooth, raise }
+        enum Brush: CaseIterable, Sendable {
+            case smooth, raise, lower, move, flatten, inflate
+        }
         let brush: Brush
         let radius: Float
         let points: [SIMD2<Float>]
@@ -162,37 +164,82 @@ nonisolated enum DrawingUSDZ {
         // replays the same edits on both sides before normals and skinning.
         for stroke in settings.strokes {
             try Task.checkCancellation()
-            let r = stroke.radius / unit
-            var weights = [Int: Float]()
-            for point in stroke.points {
-                let center =
-                    SIMD2(point.x, -point.y) / unit + SIMD2(Float(w), Float(h))
-                    / 2
-                let x0 = max(0, Int(floor(center.x - r)))
-                let y0 = max(0, Int(floor(center.y - r)))
-                let x1 = min(w, Int(ceil(center.x + r)))
-                let y1 = min(h, Int(ceil(center.y + r)))
-                guard x0 <= x1, y0 <= y1 else { continue }
-                for y in y0...y1 {
-                    for x in x0...x1 {
-                        let i = y * stride + x
-                        guard used[i] else { continue }
-                        let t =
-                            1 - simd_distance_squared(location(i), center)
-                            / (r * r)
-                        if t > 0 { weights[i] = max(weights[i] ?? 0, t * t) }
+            guard let start = stroke.points.first, let end = stroke.points.last,
+                stroke.radius > 0
+            else { continue }
+            // Bound displacement to keep neighboring vertices from folding over.
+            let delta = end - start
+            let limit = stroke.radius * 0.45
+            let drag = delta * (limit / max(limit, simd_length(delta)))
+            let centers = stroke.brush == .move ? [start] : stroke.points
+            let radiusSquared = stroke.radius * stroke.radius
+
+            // Index the stroke, not the original grid. Later brushes must hit
+            // vertices at their new positions after moving or inflating them.
+            func cell(_ point: SIMD2<Float>) -> SIMD2<Int> {
+                SIMD2(
+                    Int(floor(point.x / stroke.radius)),
+                    Int(floor(point.y / stroke.radius))
+                )
+            }
+            var bins: [SIMD2<Int>: [SIMD2<Float>]] = [:]
+            for center in centers {
+                let key = cell(center)
+                for y in -1...1 {
+                    for x in -1...1 {
+                        bins[key &+ SIMD2(x, y), default: []].append(center)
                     }
                 }
             }
+            var hits: [(index: Int, weight: Float, radial: SIMD2<Float>)] = []
+            var weightedHeight: Float = 0
+            var totalWeight: Float = 0
+            for i in active {
+                let p = positions[mapping[i]]
+                let point = SIMD2(p.x, p.y)
+                guard let candidates = bins[cell(point)] else { continue }
+                var best = radiusSquared
+                var radial = SIMD2<Float>.zero
+                for center in candidates {
+                    let offset = point - center
+                    let distance = simd_length_squared(offset)
+                    if distance < best {
+                        best = distance
+                        radial = offset
+                    }
+                }
+                guard best < radiusSquared else { continue }
+                let t = 1 - best / radiusSquared
+                let weight = t * t
+                hits.append((i, weight, radial))
+                weightedHeight += p.z * weight
+                totalWeight += weight
+            }
+            guard totalWeight > 0 else { continue }
+            let plane = weightedHeight / totalWeight
             for _ in 0..<(stroke.brush == .smooth ? 4 : 1) {
                 try Task.checkCancellation()
                 let previous = positions
-                for (i, weight) in weights {
+                for (i, weight, radial) in hits {
                     let j = mapping[i]
                     var p = previous[j]
                     switch stroke.brush {
                     case .raise:
                         p.z = min(depth, p.z + depth * 0.12 * weight)
+                    case .lower:
+                        p.z = max(
+                            min(p.z, depth * 0.01),
+                            p.z - depth * 0.12 * weight
+                        )
+                    case .move:
+                        p.x += drag.x * weight
+                        p.y += drag.y * weight
+                    case .flatten:
+                        p.z += (plane - p.z) * weight
+                    case .inflate:
+                        p.x += radial.x * 0.35 * weight
+                        p.y += radial.y * 0.35 * weight
+                        p.z = min(depth, p.z + depth * 0.18 * weight)
                     case .smooth:
                         let neighbors =
                             links[i].isEmpty
