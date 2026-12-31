@@ -163,10 +163,7 @@ struct GameStudio: View {
                         }
                     }
                     .padding()
-                    .background(
-                        .regularMaterial,
-                        in: RoundedRectangle(cornerRadius: 18)
-                    )
+                    .studioPanel()
                 }
                 .padding()
                 .disabled(job != nil)
@@ -192,10 +189,7 @@ struct GameStudio: View {
                         Button("Cancel") { job?.cancel() }
                     }
                     .padding(28)
-                    .background(
-                        .regularMaterial,
-                        in: RoundedRectangle(cornerRadius: 18)
-                    )
+                    .studioPanel()
                 }
             }
             .interactiveDismissDisabled(job != nil)

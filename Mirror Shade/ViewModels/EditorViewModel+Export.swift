@@ -32,9 +32,19 @@ extension EditorViewModel {
     }
 
     func exportAppIcon(background: UIColor) {
-        let image = renderImage(frameStrokes: strokes, exportSide: side, iconBackground: background)
-        let url = ImageExporter.writeAppIcon(image, name: "\(safeProjectName)-\(side.fileSuffix)-AppIcon")
-        presentShare(url.map { [$0] } ?? [], failureMessage: "Could not export the app icon.")
+        let image = renderImage(
+            frameStrokes: strokes,
+            exportSide: side,
+            iconBackground: background
+        )
+        let url = ImageExporter.writeAppIcon(
+            image,
+            name: "\(safeProjectName)-\(side.fileSuffix)-AppIcon"
+        )
+        presentShare(
+            url.map { [$0] } ?? [],
+            failureMessage: "Could not export the app icon."
+        )
     }
 
     var exportNameSuffix: String {
@@ -80,7 +90,7 @@ extension EditorViewModel {
             )
         }
         presentShare(
-            urls,
+            urls.count == sides.count ? urls : [],
             failureMessage:
                 "\(format.rawValue) could not be saved on this device. Try PNG."
         )
@@ -119,7 +129,6 @@ extension EditorViewModel {
             )
             return
         }
-        var urls = [sheetURL]
         let exportedIndices = playbackIndices
         let allFrames = syncedFrames
         let atlasTags: [ImageExporter.AtlasTag] = tags.compactMap { tag in
@@ -142,36 +151,55 @@ extension EditorViewModel {
                 color: tag.colorHex
             )
         }
-        if let atlasURL = ImageExporter.writeAtlasJSON(
-            frameCount: images.count,
-            columns: columns,
-            frameWidth: canvasWidth,
-            frameHeight: canvasHeight,
-            fps: effectiveFPS,
-            imageName: sheetURL.lastPathComponent,
-            name: "\(safeProjectName)-atlas\(exportNameSuffix)",
-            tags: atlasTags
-        ) {
-            urls.append(atlasURL)
+        guard
+            let atlasURL = ImageExporter.writeAtlasJSON(
+                frameCount: images.count,
+                columns: columns,
+                frameWidth: canvasWidth,
+                frameHeight: canvasHeight,
+                fps: effectiveFPS,
+                imageName: sheetURL.lastPathComponent,
+                name: "\(safeProjectName)-atlas\(exportNameSuffix)",
+                tags: atlasTags
+            )
+        else {
+            presentShare(
+                [],
+                failureMessage: "Could not create the sprite sheet."
+            )
+            return
         }
         presentShare(
-            urls,
+            [sheetURL, atlasURL],
             failureMessage: "Could not create the sprite sheet."
         )
     }
 
     func exportFrameSequence() {
-        let urls = frameImages().enumerated().compactMap { index, image in
-            ImageExporter.write(
-                image: image,
-                format: .png,
-                name: String(
-                    format: "%@%@-frame-%03d",
-                    safeProjectName,
-                    exportNameSuffix,
-                    index + 1
+        let frames = syncedFrames
+        var urls = [URL]()
+        for (index, frame) in playbackIndices.enumerated() {
+            let url = autoreleasepool {
+                let image = renderImage(
+                    frameStrokes: frames[frame].strokes,
+                    exportSide: side
                 )
-            )
+                return ImageExporter.write(
+                    image: image,
+                    format: .png,
+                    name: String(
+                        format: "%@%@-frame-%03d",
+                        safeProjectName,
+                        exportNameSuffix,
+                        index + 1
+                    )
+                )
+            }
+            guard let url else {
+                presentShare([], failureMessage: "Could not export the frames.")
+                return
+            }
+            urls.append(url)
         }
         presentShare(
             urls,

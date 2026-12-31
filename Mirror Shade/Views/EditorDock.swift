@@ -6,10 +6,7 @@ struct EditorDock<Content: View>: View {
     var body: some View {
         VStack(spacing: 4, content: content)
             .padding(6)
-            .background(
-                MirrorShadeTheme.panel,
-                in: RoundedRectangle(cornerRadius: 16)
-            )
+            .studioPanel()
             .buttonStyle(.plain)
     }
 }
@@ -19,7 +16,7 @@ struct EditorToolRow<Content: View>: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4, content: content)
+            HStack(spacing: MirrorShadeTheme.toolSpacing, content: content)
         }
     }
 }
@@ -31,7 +28,7 @@ struct EditorToolLabel: View {
     var showTitle = false
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: MirrorShadeTheme.toolSpacing) {
             Image(systemName: icon)
                 .font(.system(size: 16, weight: .medium))
 
@@ -43,18 +40,7 @@ struct EditorToolLabel: View {
         }
         .padding(.horizontal, 9)
         .frame(minWidth: 40, minHeight: 38)
-        .foregroundStyle(
-            selected
-                ? MirrorShadeTheme.background
-                : MirrorShadeTheme.text
-        )
-        .background(
-            selected
-                ? MirrorShadeTheme.highlight
-                : MirrorShadeTheme.button,
-            in: RoundedRectangle(cornerRadius: 11)
-        )
-        .contentShape(Rectangle())
+        .studioTool(selected: selected)
         .accessibilityLabel(title)
         .help(title)
     }

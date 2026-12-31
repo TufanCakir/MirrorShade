@@ -17,7 +17,7 @@ struct SideToolbar: View {
     }
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: MirrorShadeTheme.toolSpacing) {
             sidePicker
 
             Menu {
@@ -35,17 +35,7 @@ struct SideToolbar: View {
             } label: {
                 Image(systemName: symmetryIcon)
                     .frame(width: 36, height: 34)
-                    .foregroundStyle(
-                        model.mirrorMode
-                            ? MirrorShadeTheme.background
-                            : MirrorShadeTheme.text
-                    )
-                    .background(
-                        model.mirrorMode
-                            ? MirrorShadeTheme.highlight
-                            : MirrorShadeTheme.button,
-                        in: RoundedRectangle(cornerRadius: 10)
-                    )
+                    .studioTool(selected: model.mirrorMode)
             }
             .accessibilityLabel("Mirror")
 
@@ -71,10 +61,7 @@ struct SideToolbar: View {
             layerMenu
         }
         .padding(4)
-        .background(
-            MirrorShadeTheme.panel,
-            in: RoundedRectangle(cornerRadius: 14)
-        )
+        .studioPanel()
         .buttonStyle(.plain)
         .animation(.snappy(duration: 0.18), value: model.side)
     }
@@ -145,11 +132,14 @@ struct SideToolbar: View {
             }
 
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: MirrorShadeTheme.toolSpacing) {
                 Image(systemName: layerIcon(model.layer))
 
-                Image(systemName: model.showLayerStrip ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
+                Image(
+                    systemName: model.showLayerStrip
+                        ? "chevron.up" : "chevron.down"
+                )
+                .font(.system(size: 9, weight: .bold))
             }
             .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(
@@ -199,7 +189,7 @@ struct SideToolbar: View {
                 isOn.wrappedValue.toggle()
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: MirrorShadeTheme.toolSpacing) {
                 Image(systemName: icon)
                     .contentTransition(.symbolEffect(.replace))
 
@@ -211,18 +201,7 @@ struct SideToolbar: View {
             .font(.system(size: 14, weight: .semibold))
             .padding(.horizontal, 9)
             .frame(minWidth: 36, minHeight: 34)
-            .foregroundStyle(
-                isOn.wrappedValue
-                    ? MirrorShadeTheme.background
-                    : MirrorShadeTheme.text
-            )
-            .background(
-                isOn.wrappedValue
-                    ? MirrorShadeTheme.highlight
-                    : MirrorShadeTheme.button,
-                in: RoundedRectangle(cornerRadius: 10)
-            )
-            .contentShape(Rectangle())
+            .studioTool(selected: isOn.wrappedValue)
         }
         .accessibilityLabel(Text(title))
         .accessibilityAddTraits(

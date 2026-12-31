@@ -103,16 +103,86 @@ nonisolated enum DrawingUSDZ {
         var clip: StudioRig?
         var inflate = false
         var strength: Float = 0.9
-        var bevel: Float = 0.2
+        var bevel: Float = 0.35
         var smoothness: Float = 0.6
         var roughness: Float = 0.5
         var resolution = 256
         var strokes: [Stroke] = []
     }
 
+    // Sample one dominant color per horizontal span. Ignore the outline and
+    // central facial details, and keep disconnected limbs independent.
+    private static func reverseBase(
+        pixels: UnsafePointer<UInt8>,
+        width: Int,
+        height: Int
+    ) throws -> CGImage {
+        guard
+            let bitmap = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ), let output = bitmap.data?.assumingMemoryBound(to: UInt8.self)
+        else { throw Failure.rendering }
+
+        var counts = [Int: Int]()
+        for y in 0..<height {
+            try Task.checkCancellation()
+            let row = y * width
+            func visible(_ x: Int) -> Bool { pixels[4 * (row + x) + 3] >= 32 }
+            var x = 0
+            while x < width {
+                guard visible(x) else {
+                    x += 1
+                    continue
+                }
+                let start = x
+                while x < width && visible(x) { x += 1 }
+                let length = x - start
+                let inset = length / 12
+                let band = max(inset + 1, length / 4)
+                counts.removeAll(keepingCapacity: true)
+                var best = 0
+                var color = 0
+                for offset in inset..<band {
+                    for sample in [start + offset, x - 1 - offset] {
+                        let i = (row + sample) * 4
+                        let alpha = Int(pixels[i + 3])
+                        let r = min(255, Int(pixels[i]) * 255 / alpha)
+                        let g = min(255, Int(pixels[i + 1]) * 255 / alpha)
+                        let b = min(255, Int(pixels[i + 2]) * 255 / alpha)
+                        let rgb = r << 16 | g << 8 | b
+                        let key = rgb & 0xF0F0F0
+                        let score = counts[key, default: 0] + alpha
+                        counts[key] = score
+                        if score > best {
+                            best = score
+                            color = rgb
+                        }
+                    }
+                }
+                // Bleed one pixel past the silhouette for filtered edge samples.
+                for column in max(0, start - 1)..<min(width, x + 1) {
+                    let i = (row + column) * 4
+                    output[i] = UInt8(color >> 16)
+                    output[i + 1] = UInt8(truncatingIfNeeded: color >> 8)
+                    output[i + 2] = UInt8(truncatingIfNeeded: color)
+                    output[i + 3] = 255
+                }
+            }
+        }
+        guard let image = bitmap.makeImage() else { throw Failure.rendering }
+        return image
+    }
+
     static func make(
         _ image: CGImage,
         reverseImage: CGImage? = nil,
+        previewOnly: Bool = false,
         depth: Float,
         name: String,
         settings: Settings,
@@ -448,32 +518,20 @@ nonisolated enum DrawingUSDZ {
                 }
             }
             """
-        // Bake the tint into the texture for viewers that ignore USD shader scaling.
-        // Use the most common opaque color beneath any hand-drawn reverse details.
-        var counts = [Int: Int]()
-        var bestCount = 0
-        var baseColor = UIColor.gray
-        for i in Swift.stride(from: 0, to: w * h * 4, by: 4) {
-            let opacity = CGFloat(alpha[i + 3])
-            guard opacity >= 32 else { continue }
-            let key =
-                Int(alpha[i] >> 3) << 10 | Int(alpha[i + 1] >> 3) << 5
-                | Int(alpha[i + 2] >> 3)
-            counts[key, default: 0] += 1
-            if let count = counts[key], count > bestCount {
-                bestCount = count
-                baseColor = UIColor(
-                    red: CGFloat(alpha[i]) / opacity,
-                    green: CGFloat(alpha[i + 1]) / opacity,
-                    blue: CGFloat(alpha[i + 2]) / opacity,
-                    alpha: 1
-                )
-            }
-        }
+        let automaticBack = try reverseBase(pixels: alpha, width: w, height: h)
         let front = UIImage(cgImage: image)
+        try Task.checkCancellation()
+        // Only downsample preview textures. Geometry uses the original image.
+        let ratio =
+            previewOnly
+            ? min(1, 1024 / max(front.size.width, front.size.height)) : 1
+        let faceSize = CGSize(
+            width: max(1, (front.size.width * ratio).rounded()),
+            height: max(1, (front.size.height * ratio).rounded())
+        )
         let backRect = CGRect(
-            origin: CGPoint(x: front.size.width, y: 0),
-            size: front.size
+            origin: CGPoint(x: faceSize.width, y: 0),
+            size: faceSize
         )
         let atlasFormat = UIGraphicsImageRendererFormat()
         atlasFormat.scale = 1
@@ -481,9 +539,9 @@ nonisolated enum DrawingUSDZ {
             size: CGSize(width: backRect.maxX, height: backRect.height),
             format: atlasFormat
         ).image { context in
-            front.draw(at: .zero)
-            context.cgContext.setFillColor(baseColor.cgColor)
-            context.cgContext.fill(backRect)
+            front.draw(in: CGRect(origin: .zero, size: faceSize))
+            context.cgContext.interpolationQuality = .high
+            UIImage(cgImage: automaticBack).draw(in: backRect)
             if let reverseImage {
                 UIImage(cgImage: reverseImage).draw(in: backRect)
             }
@@ -516,6 +574,7 @@ nonisolated enum DrawingUSDZ {
                     context.cgContext.fill(rect)
                 }
         }
+        try Task.checkCancellation()
         guard let png = texture.pngData() else {
             throw Failure.rendering
         }

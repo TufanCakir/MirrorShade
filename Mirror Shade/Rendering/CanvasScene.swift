@@ -6,6 +6,17 @@ struct CanvasScene {
     let movingLayers: Set<LayerKind>
     let translation: CGSize
     let strokes: [Stroke]
+    let layerIndices: [LayerKind: [Int]]
+
+    static func index(_ strokes: [Stroke], side: CanvasSide) -> [LayerKind:
+        [Int]]
+    {
+        var result = [LayerKind: [Int]]()
+        for (index, stroke) in strokes.enumerated() where stroke.side == side {
+            result[stroke.layer, default: []].append(index)
+        }
+        return result
+    }
     let previous: [Stroke]
     let showBack: Bool
     let preview: Stroke?
@@ -43,9 +54,8 @@ struct CanvasScene {
                     y: translation.height * size.height
                 )
             }
-            for stroke in strokes
-            where stroke.side == side && stroke.layer == layer {
-                CanvasRenderer.render(stroke, in: drawing, size: size)
+            for index in layerIndices[layer] ?? [] {
+                CanvasRenderer.render(strokes[index], in: drawing, size: size)
             }
         }
         drawDraft(context, size)

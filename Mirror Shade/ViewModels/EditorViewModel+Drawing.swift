@@ -268,14 +268,15 @@ extension EditorViewModel {
     }
 
     var canvasScene: CanvasScene {
-        let active: [Stroke]
+        let alternate: [Stroke]?
         if isPlaying && frames.indices.contains(playbackIndex) {
-            active =
+            alternate =
                 playbackIndex == currentFrameIndex
-                ? strokes : frames[playbackIndex].strokes
+                ? nil : frames[playbackIndex].strokes
         } else {
-            active = fillPreview[previewIndex ?? currentFrameIndex] ?? strokes
+            alternate = fillPreview[previewIndex ?? currentFrameIndex]
         }
+        let active = alternate ?? strokes
         let showPrevious =
             !isPlaying && onionFrame && previewIndex == nil
             && frames.indices.contains(currentFrameIndex - 1)
@@ -290,6 +291,8 @@ extension EditorViewModel {
                 height: characterDelta.height / CGFloat(canvasHeight)
             ),
             strokes: active,
+            layerIndices: alternate.map { CanvasScene.index($0, side: side) }
+                ?? currentLayerIndices(),
             previous: showPrevious ? frames[currentFrameIndex - 1].strokes : [],
             showBack: !isPlaying && onionSkin,
             preview: drawing ? makeStroke(points: currentPoints) : nil,

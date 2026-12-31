@@ -14,6 +14,16 @@ struct ProjectsPanel: View {
     @State private var showRename = false
     @State private var showDelete = false
     @State private var renameFailed = false
+    @State private var search = ""
+
+    private var filteredProjects: [DrawingProject] {
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty
+            ? projects
+            : projects.filter {
+                $0.name.localizedStandardContains(term)
+            }
+    }
 
     var body: some View {
         NavigationStack {
@@ -21,14 +31,25 @@ struct ProjectsPanel: View {
                 currentSection
                 projectsSection
             }
+            .searchable(text: $search)
             .navigationTitle("Projects")
+            .alert(
+                model.fillError ?? "Save failed.",
+                isPresented: Binding(
+                    get: { model.fillError != nil },
+                    set: { if !$0 { model.fillError = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {}
+            }
             .navigationBarTitleDisplayMode(.inline)
             .scrollDismissesKeyboard(.interactively)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        save()
-                        model.showProjects = false
+                        if model.saveProject(explicit: true) {
+                            model.showProjects = false
+                        }
                     }
                 }
             }
@@ -86,6 +107,15 @@ struct ProjectsPanel: View {
                 .onSubmit(save)
             }
 
+            if model.hasUnsavedChanges {
+                Label("Unsaved changes", systemImage: "pencil.circle")
+                    .foregroundStyle(MirrorShadeTheme.highlight)
+            } else if let date = model.lastSavedAt {
+                LabeledContent("Saved") {
+                    Text(date, format: .dateTime.hour().minute().second())
+                }
+            }
+
             HStack(spacing: 10) {
                 Button(action: save) {
                     Label("Save", systemImage: "checkmark.circle")
@@ -109,11 +139,14 @@ struct ProjectsPanel: View {
     // MARK: - Saved Projects
 
     private var projectsSection: some View {
-        Section {
+        let matches = filteredProjects
+        return Section {
             if projects.isEmpty {
                 emptyState
+            } else if matches.isEmpty {
+                ContentUnavailableView.search(text: search)
             } else {
-                ForEach(projects) { project in
+                ForEach(matches) { project in
                     projectRow(project)
                 }
             }
@@ -123,7 +156,7 @@ struct ProjectsPanel: View {
 
                 Spacer()
 
-                Text("\(projects.count)")
+                Text(matches.count, format: .number)
                     .monospacedDigit()
             }
         } footer: {

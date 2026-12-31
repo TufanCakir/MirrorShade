@@ -47,7 +47,7 @@ struct StudioDock: View {
                 adjustment(selection)
                 Divider().overlay(MirrorShadeTheme.divider)
             }
-            HStack(spacing: 4) {
+            HStack(spacing: MirrorShadeTheme.toolSpacing) {
                 Button(action: openSculpt) {
                     EditorToolLabel(icon: "paintbrush", title: "Sculpt")
                 }
@@ -80,17 +80,8 @@ struct StudioDock: View {
                 Image(systemName: tool.symbol).font(.body.weight(.medium))
                 label.font(.caption2.monospacedDigit()).lineLimit(1)
             }
-            .foregroundStyle(
-                active ? MirrorShadeTheme.highlight : MirrorShadeTheme.text
-            )
             .frame(maxWidth: .infinity, minHeight: 46)
-            .background(
-                active
-                    ? MirrorShadeTheme.accent.opacity(0.25)
-                    : MirrorShadeTheme.button,
-                in: .rect(cornerRadius: 10)
-            )
-            .contentShape(Rectangle())
+            .studioTool(selected: active)
         }
         .accessibilityLabel(tool.title)
         .accessibilityValue(label)

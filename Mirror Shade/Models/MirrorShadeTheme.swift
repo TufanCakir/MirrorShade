@@ -9,4 +9,29 @@ enum MirrorShadeTheme {
     static let text = Color(hex: "#F5F5FA")
     static let muted = Color(hex: "#A6A6B8")
     static let divider = Color(hex: "#343445")
+    static let toolSpacing: CGFloat = 4
+    static let toolRadius: CGFloat = 10
+    static let panelRadius: CGFloat = 14
+}
+
+extension View {
+    func studioTool(selected: Bool) -> some View {
+        foregroundStyle(
+            selected ? MirrorShadeTheme.background : MirrorShadeTheme.text
+        )
+        .background(
+            selected ? MirrorShadeTheme.highlight : MirrorShadeTheme.button,
+            in: .rect(cornerRadius: MirrorShadeTheme.toolRadius)
+        )
+        .contentShape(Rectangle())
+    }
+
+    func studioPanel() -> some View {
+        let shape = RoundedRectangle(cornerRadius: MirrorShadeTheme.panelRadius)
+        return background(MirrorShadeTheme.panel, in: shape)
+            .overlay {
+                shape.strokeBorder(MirrorShadeTheme.divider, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+    }
 }

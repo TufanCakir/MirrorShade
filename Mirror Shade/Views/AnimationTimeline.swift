@@ -25,7 +25,7 @@ struct AnimationTimeline: View {
                 Button(role: .destructive) {
                     confirmDeletion = true
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: MirrorShadeTheme.toolSpacing) {
                         Image(systemName: "trash")
                         Text(selection.count, format: .number).monospacedDigit()
                     }
@@ -134,10 +134,7 @@ struct AnimationTimeline: View {
         .buttonStyle(.plain)
         .foregroundStyle(MirrorShadeTheme.text)
         .padding(4)
-        .background(
-            MirrorShadeTheme.panel,
-            in: RoundedRectangle(cornerRadius: 12)
-        )
+        .studioPanel()
     }
 
     private var frames: some View {
@@ -305,10 +302,7 @@ struct AnimationTimeline: View {
         Image(systemName: symbol)
             .font(.system(size: 15, weight: .semibold))
             .frame(width: 36, height: 36)
-            .background(
-                active ? MirrorShadeTheme.accent : MirrorShadeTheme.button,
-                in: RoundedRectangle(cornerRadius: 9)
-            )
+            .studioTool(selected: active)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }

@@ -107,22 +107,81 @@ struct ToolDock: View {
 
     // MARK: - Tools
 
+    private func selected(_ kind: BrushKind) -> Bool {
+        !model.handMode && !model.tiles.active && model.brush == kind
+    }
+
     private var tools: some View {
-        EditorToolRow {
-            tool(
-                "hand.draw.fill",
-                "Move",
-                selected: model.handMode
-            ) {
+        HStack(spacing: MirrorShadeTheme.toolSpacing) {
+            tool("hand.draw.fill", "Move", selected: model.handMode) {
                 model.selectHand()
             }
-
+            tool(BrushKind.ink.icon, "Ink", selected: selected(.ink)) {
+                model.selectBrush(.ink)
+            }
+            brushMenu
+            tool(BrushKind.eraser.icon, "Eraser", selected: selected(.eraser)) {
+                model.selectBrush(.eraser)
+            }
             fillTool
+            shapeMenu
+            moreMenu
+        }
+    }
 
-            tool(
-                "square.grid.3x3.fill",
+    private var brushMenu: some View {
+        let kind = model.brush
+        let active =
+            selected(kind) && ![.ink, .eraser, .fill, .shape].contains(kind)
+        return Menu {
+            ForEach(BrushKind.allCases) { brush in
+                if !brush.isGameTool && brush != .fill && brush != .eraser {
+                    Button {
+                        model.selectBrush(brush)
+                    } label: {
+                        Label(
+                            LocalizedStringKey(brush.rawValue),
+                            systemImage: brush.icon
+                        )
+                    }
+                }
+            }
+            Divider()
+            effectsMenu
+        } label: {
+            toolIcon(
+                active ? kind.icon : "pencil.and.scribble",
+                selected: active,
+                menu: true
+            )
+        }
+        .accessibilityLabel("Brushes")
+        .accessibilityValue(
+            active ? Text(LocalizedStringKey(kind.rawValue)) : Text("")
+        )
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            Button(
+                "Fill tools",
+                systemImage: BrushKind.fill.icon,
+                action: openFill
+            )
+            Button("Reference", systemImage: "photo.on.rectangle.angled") {
+                model.showReference = true
+            }
+            Toggle(
+                "Frames",
+                systemImage: "film",
+                isOn: $model.showTimeline.animation(.snappy)
+            )
+            Divider()
+            Button(
                 "Tiles",
-                selected: model.tiles.active
+                systemImage: model.tiles.active
+                    ? "checkmark" : "square.grid.3x3.fill"
             ) {
                 if model.tiles.active {
                     model.tiles.close()
@@ -133,48 +192,18 @@ struct ToolDock: View {
                     model.tiles.open()
                 }
             }
-            shapeMenu
-            effectsMenu
-            tool("gamecontroller.fill", "Game tools", selected: false) {
+            Button("Game tools", systemImage: "gamecontroller.fill") {
                 model.cancelFill()
                 model.isPlaying = false
                 showGameStudio = true
             }
-
-            ForEach(BrushKind.allCases) { kind in
-                if kind != .fill && !kind.isGameTool {
-                    tool(
-                        kind.icon,
-                        LocalizedStringKey(kind.rawValue),
-                        selected: !model.handMode && !model.tiles.active
-                            && model.brush == kind
-                    ) {
-                        model.selectBrush(kind)
-                    }
-                }
-            }
-
-            tool(
-                "photo.on.rectangle.angled",
-                "Reference",
-                selected: model.referenceImage != nil
-                    && model.referenceVisible,
-                showTitle: false
-            ) {
-                model.showReference = true
-            }
-
-            tool(
-                "film",
-                "Frames",
-                selected: model.showTimeline,
-                showTitle: false
-            ) {
-                withAnimation(.snappy) {
-                    model.showTimeline.toggle()
-                }
-            }
+        } label: {
+            toolIcon(
+                model.tiles.active ? "square.grid.3x3.fill" : "ellipsis",
+                selected: model.tiles.active
+            )
         }
+        .accessibilityLabel("More tools")
     }
 
     private var shapeMenu: some View {
@@ -190,14 +219,15 @@ struct ToolDock: View {
                 }
             }
         } label: {
-            menuLabel(
-                model.selectedShape.symbol,
-                model.selectedShape.title,
-                active: model.brush == .shape && !model.handMode,
-                fallback: "square.on.circle"
+            toolIcon(
+                selected(.shape)
+                    ? model.selectedShape.symbol : "square.on.circle",
+                selected: selected(.shape),
+                menu: true
             )
         }
         .accessibilityLabel("Shapes")
+        .accessibilityAddTraits(selected(.shape) ? .isSelected : [])
     }
 
     private func effectButtons(_ kinds: [BrushKind]) -> some View {
@@ -234,65 +264,18 @@ struct ToolDock: View {
                 }
             }
         } label: {
-            menuLabel(
-                model.brush.icon,
-                model.brush.effectTitle,
-                active: model.brush.isGameTool && model.brush != .shape
-                    && !model.handMode,
-                fallback: "wand.and.stars"
-            )
+            Label("Effect brushes", systemImage: "wand.and.stars")
         }
-        .accessibilityLabel("Effect brushes")
     }
-
-    private func menuLabel(
-        _ icon: String,
-        _ title: LocalizedStringKey,
-        active: Bool,
-        fallback: String
-    ) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: active ? icon : fallback)
-            if active { Text(title).font(.caption.bold()).fixedSize() }
-            Image(systemName: "chevron.down").font(.caption2)
-        }
-        .padding(.horizontal, 8)
-        .frame(minHeight: 38)
-        .foregroundStyle(
-            active ? MirrorShadeTheme.background : MirrorShadeTheme.text
-        )
-        .background(
-            active ? MirrorShadeTheme.highlight : MirrorShadeTheme.button,
-            in: RoundedRectangle(cornerRadius: 11)
-        )
-    }
-
-    // MARK: - Fill
 
     private var fillTool: some View {
-        HStack(spacing: 2) {
-            tool(
-                BrushKind.fill.icon,
-                "Fill",
-                selected: isFill
-            ) {
-                model.selectBrush(.fill)
-            }
-            .accessibilityHint(
-                "Long press to open fill settings."
-            )
-            .simultaneousGesture(
-                LongPressGesture().onEnded { _ in
-                    openFill()
-                }
-            )
-
-            iconButton(
-                "chevron.down",
-                "Fill tools",
-                action: openFill
-            )
+        tool(BrushKind.fill.icon, "Fill", selected: isFill) {
+            if isFill { openFill() } else { model.selectBrush(.fill) }
         }
+        .accessibilityHint("Long press to open fill settings.")
+        .simultaneousGesture(
+            LongPressGesture().onEnded { _ in openFill() }
+        )
     }
 
     private func openFill() {
@@ -392,7 +375,7 @@ struct ToolDock: View {
             .frame(width: 32, height: 32)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
+                HStack(spacing: MirrorShadeTheme.toolSpacing) {
                     ForEach(
                         Self.palette.indices,
                         id: \.self
@@ -461,20 +444,30 @@ struct ToolDock: View {
 
     // MARK: - Components
 
+    private func toolIcon(_ icon: String, selected: Bool, menu: Bool = false)
+        -> some View
+    {
+        Image(systemName: icon)
+            .font(.body.weight(.medium))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .overlay(alignment: .bottomTrailing) {
+                if menu {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .padding(4)
+                }
+            }
+            .studioTool(selected: selected)
+    }
+
     private func tool(
         _ icon: String,
         _ title: LocalizedStringKey,
         selected: Bool,
-        showTitle: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            EditorToolLabel(
-                icon: icon,
-                title: title,
-                selected: selected,
-                showTitle: showTitle
-            )
+            toolIcon(icon, selected: selected)
         }
         .accessibilityLabel(Text(title))
         .accessibilityAddTraits(

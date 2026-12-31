@@ -8,6 +8,7 @@ struct ContentView: View {
     @State private var model = EditorViewModel()
 
     @Environment(\.modelContext) private var context
+    @Environment(\.scenePhase) private var scenePhase
 
     @Query(sort: \DrawingProject.updatedAt, order: .reverse)
     private var projects: [DrawingProject]
@@ -51,6 +52,11 @@ struct ContentView: View {
             }
             .task(id: model.isPlaying) {
                 await model.playWhileActive()
+            }
+            .onChange(of: scenePhase) {
+                if scenePhase == .background && model.hasUnsavedChanges {
+                    model.saveProject(explicit: false)
+                }
             }
             .onDisappear {
                 model.cancelFill()
@@ -106,7 +112,7 @@ struct ContentView: View {
 
     private var showFillError: Binding<Bool> {
         Binding(
-            get: { model.fillError != nil },
+            get: { !model.showProjects && model.fillError != nil },
             set: { if !$0 { model.fillError = nil } }
         )
     }

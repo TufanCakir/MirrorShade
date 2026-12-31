@@ -8,7 +8,12 @@ final class EditorViewModel {
     var playground = PlaygroundLayout() {
         didSet { scheduleAutosave() }
     }
-    var projectName = ""
+    var hasUnsavedChanges = false
+    var projectName = "" {
+        didSet {
+            if oldValue != projectName { scheduleAutosave() }
+        }
+    }
     var currentProjectID: UUID? {
         didSet { if oldValue != currentProjectID { endMovement() } }
     }
@@ -45,8 +50,21 @@ final class EditorViewModel {
             endMovement()
         }
     }
+    @ObservationIgnored private var cachedLayers:
+        (side: CanvasSide, indices: [LayerKind: [Int]])?
+
+    func currentLayerIndices() -> [LayerKind: [Int]] {
+        if let cachedLayers, cachedLayers.side == side {
+            return cachedLayers.indices
+        }
+        let indices = CanvasScene.index(strokes, side: side)
+        cachedLayers = (side, indices)
+        return indices
+    }
+
     var strokes: [Stroke] = [] {
         didSet {
+            cachedLayers = nil
             validateActiveLayer()
             scheduleAutosave()
         }

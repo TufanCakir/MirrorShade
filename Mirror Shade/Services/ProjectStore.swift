@@ -32,8 +32,14 @@ struct ProjectStore {
             )
             context.insert(project)
         }
-        try context.save()
-        return project.id
+        do {
+            try context.save()
+            return project.id
+        } catch {
+            // A retry must not insert a second copy of a failed new project.
+            if id == nil { context.delete(project) }
+            throw error
+        }
     }
 
     // The list name is authoritative, so renaming never re-encodes a large drawing.

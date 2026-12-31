@@ -7,11 +7,11 @@ struct EditorHeader<StudioActions: View>: View {
     @ViewBuilder let studioActions: () -> StudioActions
 
     private var hasSaved: Bool {
-        model.lastSavedAt != nil
+        model.lastSavedAt != nil && !model.hasUnsavedChanges
     }
 
     private var projectTitle: String {
-        hasSaved && !model.projectName.isEmpty
+        model.currentProjectID != nil && !model.projectName.isEmpty
             ? model.projectName
             : "Mirror Shade"
     }
@@ -110,7 +110,9 @@ struct EditorHeader<StudioActions: View>: View {
         .foregroundStyle(MirrorShadeTheme.highlight)
         .contentTransition(.symbolEffect(.replace))
         .accessibilityLabel(
-            hasSaved ? Text("Saved") : Text("Mirror Shade")
+            model.hasUnsavedChanges
+                ? Text("Unsaved changes")
+                : (hasSaved ? Text("Saved") : Text("Mirror Shade"))
         )
         .accessibilityValue(Text(verbatim: canvasSize))
     }

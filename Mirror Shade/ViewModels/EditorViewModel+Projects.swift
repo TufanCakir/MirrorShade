@@ -4,12 +4,15 @@ import SwiftUI
 extension EditorViewModel {
     func scheduleAutosave() {
         guard projectStore != nil, !restoringProject else { return }
+        hasUnsavedChanges = true
         autosaveTask?.cancel()
         autosaveTask = Task { [weak self] in
             guard let self else { return }
             do {
                 try await Task.sleep(for: .milliseconds(800))
                 guard let document = projectSnapshot(explicit: false) else {
+                    hasUnsavedChanges = false
+                    autosaveTask = nil
                     return
                 }
                 let id = currentProjectID
@@ -58,19 +61,28 @@ extension EditorViewModel {
         )
     }
 
-    func saveProject(explicit: Bool) {
+    @discardableResult
+    func saveProject(explicit: Bool) -> Bool {
         autosaveTask?.cancel()
         autosaveTask = nil
-        guard let document = projectSnapshot(explicit: explicit) else { return }
+        guard let document = projectSnapshot(explicit: explicit) else {
+            hasUnsavedChanges = false
+            return true
+        }
+        hasUnsavedChanges = true
         guard let data = try? JSONEncoder().encode(document) else {
             fillError = "Save failed."
-            return
+            return false
         }
-        persist(data, document: document)
+        return persist(data, document: document)
     }
 
-    func persist(_ data: Data, document: ProjectDocument) {
-        guard let projectStore else { return }
+    @discardableResult
+    func persist(_ data: Data, document: ProjectDocument) -> Bool {
+        guard let projectStore else {
+            fillError = "Save failed."
+            return false
+        }
         do {
             currentProjectID = try projectStore.save(
                 data,
@@ -78,8 +90,11 @@ extension EditorViewModel {
                 id: currentProjectID
             )
             lastSavedAt = Date()
+            hasUnsavedChanges = false
+            return true
         } catch {
             fillError = "Save failed."
+            return false
         }
     }
 
@@ -87,13 +102,19 @@ extension EditorViewModel {
         projectStore = ProjectStore(context: context)
         guard !didLoadInitialProject else { return }
         didLoadInitialProject = true
+        restoringProject = true
         projectName = localizedName("My character")
+        restoringProject = false
         if let latest { loadProject(latest) }
     }
 
     func openProject(_ project: DrawingProject?) {
-        if autosaveTask != nil { saveProject(explicit: false) }
-        if let project { loadProject(project) } else { newProject() }
+        guard !hasUnsavedChanges || saveProject(explicit: false) else { return }
+        if let project {
+            guard loadProject(project) else { return }
+        } else {
+            newProject()
+        }
         showProjects = false
     }
 
@@ -112,8 +133,6 @@ extension EditorViewModel {
             try projectStore.rename(project, to: name)
             if currentProjectID == project.id {
                 projectName = name
-                // Replace pending snapshots that still contain the previous name.
-                scheduleAutosave()
             }
             return true
         } catch {
@@ -129,6 +148,7 @@ extension EditorViewModel {
                 autosaveTask?.cancel()
                 autosaveTask = nil
                 currentProjectID = nil
+                hasUnsavedChanges = false
                 lastSavedAt = nil
             }
         } catch {
@@ -136,18 +156,22 @@ extension EditorViewModel {
         }
     }
 
-    func loadProject(_ project: DrawingProject) {
-        cancelFill()
-        autosaveTask?.cancel()
-        autosaveTask = nil
-        restoringProject = true
-        defer { restoringProject = false }
+    @discardableResult
+    func loadProject(_ project: DrawingProject) -> Bool {
         guard
             let document = try? JSONDecoder().decode(
                 ProjectDocument.self,
                 from: project.documentData
             )
-        else { return }
+        else {
+            fillError = "Could not open the project."
+            return false
+        }
+        cancelFill()
+        autosaveTask?.cancel()
+        autosaveTask = nil
+        restoringProject = true
+        defer { restoringProject = false }
         isPlaying = false
         locked = document.lockedLayers ?? []
         selectedFrames = []
@@ -194,6 +218,8 @@ extension EditorViewModel {
         zoom = 1
         panOffset = .zero
         lastSavedAt = project.updatedAt
+        hasUnsavedChanges = false
+        return true
     }
 
     func newProject() {

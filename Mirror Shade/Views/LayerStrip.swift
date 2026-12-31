@@ -116,10 +116,10 @@ struct LayerStrip: View {
         let layers = model.editorLayers.filter {
             $0 == active || used.contains($0)
         }
-        HStack(spacing: 4) {
+        HStack(spacing: MirrorShadeTheme.toolSpacing) {
             ScrollViewReader { reader in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 4) {
+                    LazyHStack(spacing: MirrorShadeTheme.toolSpacing) {
                         ForEach(layers) { kind in
                             Button {
                                 model.layer = kind
@@ -203,10 +203,7 @@ struct LayerStrip: View {
         .frame(height: 36)
         .padding(.horizontal, 4)
         .padding(.vertical, 2)
-        .background(
-            MirrorShadeTheme.panel,
-            in: RoundedRectangle(cornerRadius: 12)
-        )
+        .studioPanel()
     }
 
     @ViewBuilder private func actions(_ kind: LayerKind) -> some View {

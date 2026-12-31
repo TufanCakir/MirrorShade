@@ -253,8 +253,26 @@ struct DrawingStudio: View {
         session.pan = .zero
     }
 
+    private func faceView(_ yaw: CGFloat) {
+        session.angle = CGSize(width: yaw, height: 0)
+        session.pan = .zero
+        session.zoom = 1
+    }
+
     private var viewportControls: some View {
         HStack(spacing: 0) {
+            Menu {
+                Button("Front") { faceView(0) }
+                Button("Back") { faceView(.pi) }
+                Button("Left view") { faceView(.pi / 2) }
+                Button("Right view") { faceView(-.pi / 2) }
+                Divider()
+                Button("Reset view", action: resetView)
+            } label: {
+                Image(systemName: "view.3d")
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Camera views")
             Button {
                 showGrid.toggle()
             } label: {
@@ -262,7 +280,9 @@ struct DrawingStudio: View {
             }
             .accessibilityLabel("Grid")
             .accessibilityAddTraits(showGrid ? .isSelected : [])
-            .foregroundStyle(showGrid ? Color.accentColor : Color.secondary)
+            .foregroundStyle(
+                showGrid ? MirrorShadeTheme.highlight : Color.secondary
+            )
             if session.timeline && session.rigged {
                 Button {
                     playing = false
@@ -309,7 +329,7 @@ struct DrawingStudio: View {
 
     private var sculptDock: some View {
         EditorDock {
-            HStack(spacing: 4) {
+            HStack(spacing: MirrorShadeTheme.toolSpacing) {
                 Button {
                     brush = nil
                     sculpting = false
@@ -759,7 +779,7 @@ struct DrawingStudio: View {
                     }
                 }
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: MirrorShadeTheme.toolSpacing) {
                     Image(
                         systemName: session.settings.inflate
                             ? "circle.hexagongrid" : "cube"
@@ -846,16 +866,8 @@ struct DrawingStudio: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .foregroundStyle(
-                    active ? MirrorShadeTheme.highlight : MirrorShadeTheme.text
-                )
                 .frame(width: 36, height: 34)
-                .background(
-                    active
-                        ? MirrorShadeTheme.accent.opacity(0.25)
-                        : MirrorShadeTheme.button,
-                    in: .rect(cornerRadius: 10)
-                )
+                .studioTool(selected: active)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -1050,6 +1062,7 @@ struct DrawingStudio: View {
             let source = try DrawingUSDZ.make(
                 image,
                 reverseImage: reverseImage,
+                previewOnly: previewOnly,
                 depth: meters,
                 name: name,
                 settings: options,
