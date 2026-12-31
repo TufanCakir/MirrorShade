@@ -1,11 +1,13 @@
 import SwiftUI
 
 extension EditorViewModel {
+    var languageBundle: Bundle {
+        Bundle.main.path(forResource: appLanguage, ofType: "lproj")
+            .flatMap { Bundle(path: $0) } ?? .main
+    }
+
     func localizedName(_ key: String) -> String {
-        String(
-            localized: String.LocalizationValue(key),
-            locale: Locale(identifier: appLanguage)
-        )
+        languageBundle.localizedString(forKey: key, value: key, table: nil)
     }
 
     func applyCanvasSize() {

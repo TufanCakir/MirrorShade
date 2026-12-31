@@ -1,5 +1,29 @@
 import SwiftUI
 
+extension AnimationTag {
+    // Preserve stored names for exports and game actions, including custom user labels.
+    @MainActor
+    func displayName(_ language: String) -> String {
+        if Self.defaults.contains(where: {
+            $0.name == name && $0.colorHex == colorHex
+        }) {
+            let code =
+                Locale(identifier: language).language.languageCode?.identifier
+                ?? language
+            let bundle =
+                Bundle.main.path(forResource: code, ofType: "lproj")
+                .flatMap { Bundle(path: $0) } ?? .main
+            return bundle.localizedString(forKey: name, value: name, table: nil)
+        }
+        if let category = EditorViewModel.StudioTag.allCases.first(where: {
+            $0.color == colorHex && $0.matches(name)
+        }) {
+            return category.title(language)
+        }
+        return name
+    }
+}
+
 extension EditorViewModel {
     enum StudioTag: CaseIterable {
         case rig, particles, tiles

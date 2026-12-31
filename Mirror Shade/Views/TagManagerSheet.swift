@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct TagManagerSheet: View {
+    @Environment(\.locale) private var locale
 
     @Environment(\.dismiss) private var dismiss
 
@@ -139,7 +140,7 @@ struct TagManagerSheet: View {
                     Text("Select").tag(UUID?.none)
 
                     ForEach(tags) { tag in
-                        Text(tag.name)
+                        Text(tag.displayName(locale.identifier))
                             .tag(Optional(tag.id))
                     }
                 }
@@ -263,7 +264,7 @@ struct TagManagerSheet: View {
                 .fill(tag.color)
                 .frame(width: 12, height: 12)
 
-            Text(tag.name)
+            Text(tag.displayName(locale.identifier))
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
 

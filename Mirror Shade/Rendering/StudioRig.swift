@@ -61,6 +61,8 @@ nonisolated struct StudioRig: Equatable, Codable, Sendable {
     var depths: [Int: Float]?
     var tilt: [Int: SIMD2<Double>]?
     var roles: [Int]?
+    var addedOrigins: [Int: CGPoint]?
+    var addedDepths: [Int: Float]?
     var tint: SIMD4<Double>?
 
     var motions: [Motion] {
@@ -170,6 +172,11 @@ nonisolated extension StudioRig {
         guard copy.joints.count < 64 else { return }
         roles = (roles ?? Array(copy.joints.indices)) + [64]
         copy.addChild(to: parent)
+        let index = copy.joints.count - 1
+        if addedOrigins == nil { addedOrigins = [:] }
+        if addedDepths == nil { addedDepths = [:] }
+        addedOrigins?[index] = copy.joints[index]
+        addedDepths?[index] = depths?[parent] ?? 0
         edited = copy
         setDepth(copy.joints.count - 1, depths?[parent] ?? 0)
     }
@@ -204,6 +211,8 @@ nonisolated extension StudioRig {
             }
             return result
         }
+        addedOrigins = remap(addedOrigins ?? [:])
+        addedDepths = remap(addedDepths ?? [:])
         offsets = remap(offsets)
         tilt = remap(tilt ?? [:])
         depths = remap(depths ?? [:])
@@ -220,5 +229,30 @@ nonisolated extension StudioRig {
                 (depths?[index] ?? 0) * size.z
             )
         }
+    }
+}
+
+nonisolated extension StudioRig {
+    func originalPoint(_ index: Int) -> CGPoint {
+        if let point = addedOrigins?[index] { return point }
+        var original = self
+        original.edited = nil
+        let role = roles?[index] ?? index
+        let joints = original.rig.joints
+        return joints.indices.contains(role) ? joints[role] : rig.joints[index]
+    }
+
+    mutating func resetPose() {
+        offsets.removeAll()
+        tilt = nil
+    }
+
+    mutating func resetSkeleton() {
+        resetPose()
+        edited = nil
+        roles = nil
+        depths = nil
+        addedDepths = nil
+        addedOrigins = nil
     }
 }

@@ -38,13 +38,21 @@ struct StudioDock: View {
     @Binding var session: StudioSession
     @Binding var selection: StudioTool?
 
+    let openTimeline: () -> Void
+
     var body: some View {
-        VStack(spacing: 4) {
+        EditorDock {
             if let selection {
                 adjustment(selection)
                 Divider().overlay(MirrorShadeTheme.divider)
             }
             HStack(spacing: 4) {
+                Button(action: openTimeline) {
+                    EditorToolLabel(
+                        icon: "figure.stand",
+                        title: "Rig and animate"
+                    )
+                }
                 ForEach(StudioTool.allCases, id: \.self) { tool in
                     if tool != .strength || session.settings.inflate {
                         toolButton(tool)
@@ -52,9 +60,6 @@ struct StudioDock: View {
                 }
             }
         }
-        .padding(6)
-        .background(MirrorShadeTheme.panel, in: .rect(cornerRadius: 16))
-        .buttonStyle(.plain)
     }
 
     private func toolButton(_ tool: StudioTool) -> some View {

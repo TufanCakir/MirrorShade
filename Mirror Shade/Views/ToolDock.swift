@@ -86,7 +86,7 @@ struct ToolDock: View {
     }
 
     var body: some View {
-        VStack(spacing: 4) {
+        EditorDock {
             tools
             if model.tiles.active {
                 TileStrip(model: model)
@@ -95,12 +95,6 @@ struct ToolDock: View {
                 if !model.handMode { colorBar }
             }
         }
-        .padding(6)
-        .background(
-            MirrorShadeTheme.panel,
-            in: RoundedRectangle(cornerRadius: 16)
-        )
-        .buttonStyle(.plain)
         .sheet(isPresented: $showColors) {
             ColorStudio(model: model)
                 .environment(\.locale, Locale(identifier: model.appLanguage))
@@ -114,72 +108,70 @@ struct ToolDock: View {
     // MARK: - Tools
 
     private var tools: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                tool(
-                    "hand.draw.fill",
-                    "Move",
-                    selected: model.handMode
-                ) {
-                    model.selectHand()
-                }
+        EditorToolRow {
+            tool(
+                "hand.draw.fill",
+                "Move",
+                selected: model.handMode
+            ) {
+                model.selectHand()
+            }
 
-                fillTool
+            fillTool
 
-                tool(
-                    "square.grid.3x3.fill",
-                    "Tiles",
-                    selected: model.tiles.active
-                ) {
-                    if model.tiles.active {
-                        model.tiles.close()
-                    } else {
-                        model.isPlaying = false
-                        model.referenceEditMode = false
-                        model.selectBrush(.ink)
-                        model.tiles.open()
-                    }
-                }
-                shapeMenu
-                effectsMenu
-                tool("gamecontroller.fill", "Game tools", selected: false) {
-                    model.cancelFill()
+            tool(
+                "square.grid.3x3.fill",
+                "Tiles",
+                selected: model.tiles.active
+            ) {
+                if model.tiles.active {
+                    model.tiles.close()
+                } else {
                     model.isPlaying = false
-                    showGameStudio = true
+                    model.referenceEditMode = false
+                    model.selectBrush(.ink)
+                    model.tiles.open()
                 }
+            }
+            shapeMenu
+            effectsMenu
+            tool("gamecontroller.fill", "Game tools", selected: false) {
+                model.cancelFill()
+                model.isPlaying = false
+                showGameStudio = true
+            }
 
-                ForEach(BrushKind.allCases) { kind in
-                    if kind != .fill && !kind.isGameTool {
-                        tool(
-                            kind.icon,
-                            LocalizedStringKey(kind.rawValue),
-                            selected: !model.handMode && !model.tiles.active
-                                && model.brush == kind
-                        ) {
-                            model.selectBrush(kind)
-                        }
+            ForEach(BrushKind.allCases) { kind in
+                if kind != .fill && !kind.isGameTool {
+                    tool(
+                        kind.icon,
+                        LocalizedStringKey(kind.rawValue),
+                        selected: !model.handMode && !model.tiles.active
+                            && model.brush == kind
+                    ) {
+                        model.selectBrush(kind)
                     }
                 }
+            }
 
-                tool(
-                    "photo.on.rectangle.angled",
-                    "Reference",
-                    selected: model.referenceImage != nil
-                        && model.referenceVisible,
-                    showTitle: false
-                ) {
-                    model.showReference = true
-                }
+            tool(
+                "photo.on.rectangle.angled",
+                "Reference",
+                selected: model.referenceImage != nil
+                    && model.referenceVisible,
+                showTitle: false
+            ) {
+                model.showReference = true
+            }
 
-                tool(
-                    "film",
-                    "Frames",
-                    selected: model.showTimeline,
-                    showTitle: false
-                ) {
-                    withAnimation(.snappy) {
-                        model.showTimeline.toggle()
-                    }
+            tool(
+                "film",
+                "Frames",
+                selected: model.showTimeline,
+                showTitle: false
+            ) {
+                withAnimation(.snappy) {
+                    model.showTimeline.toggle()
                 }
             }
         }
@@ -477,30 +469,12 @@ struct ToolDock: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
-
-                if selected && showTitle {
-                    Text(title)
-                        .font(.caption.bold())
-                        .fixedSize()
-                }
-            }
-            .padding(.horizontal, 9)
-            .frame(minWidth: 40, minHeight: 38)
-            .foregroundStyle(
-                selected
-                    ? MirrorShadeTheme.background
-                    : MirrorShadeTheme.text
+            EditorToolLabel(
+                icon: icon,
+                title: title,
+                selected: selected,
+                showTitle: showTitle
             )
-            .background(
-                selected
-                    ? MirrorShadeTheme.highlight
-                    : MirrorShadeTheme.button,
-                in: RoundedRectangle(cornerRadius: 11)
-            )
-            .contentShape(Rectangle())
         }
         .accessibilityLabel(Text(title))
         .accessibilityAddTraits(

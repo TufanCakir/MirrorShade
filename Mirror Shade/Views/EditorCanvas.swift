@@ -184,7 +184,8 @@ struct EditorCanvas: View {
             .padding(6)
         } else if model.isPlaying {
             let name =
-                model.selectedTag?.name ?? model.localizedName("All frames")
+                model.selectedTag?.displayName(model.appLanguage)
+                ?? model.localizedName("All frames")
             HStack(spacing: 5) {
                 Image(systemName: "play.fill")
                 Text(verbatim: name).lineLimit(1).layoutPriority(-1)

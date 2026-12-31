@@ -37,7 +37,7 @@ struct GameView: View {
                             ? "stop.fill" : "play.fill"
                     ) {
                         model.toggleClip()
-                    }.disabled(!model.ready)
+                    }.disabled(!model.ready || !model.canAnimate)
                     Button("Camera", systemImage: "camera.rotate") {
                         model.overhead.toggle()
                     }
@@ -51,6 +51,17 @@ struct GameView: View {
                     .tint(model.hitboxes ? .mint : .white)
                 }
                 .labelStyle(.iconOnly)
+                if model.ready {
+                    if model.canAnimate {
+                        Toggle("Animation", isOn: $model.animationEnabled)
+                            .toggleStyle(.switch)
+                            .fixedSize()
+                            .padding(.horizontal, 12)
+                            .background(.black.opacity(0.55), in: Capsule())
+                    } else {
+                        Text("No skeleton").font(.caption)
+                    }
+                }
                 if model.hitboxes {
                     Text(verbatim: model.coordinates)
                         .font(.caption.monospacedDigit())
@@ -66,7 +77,7 @@ struct GameView: View {
                     }
                     Button("Attack", systemImage: "bolt.fill") {
                         model.game.attackTime = 0.5
-                    }
+                    }.disabled(!model.animationEnabled)
                 }
                 .disabled(!model.ready || model.playingClip)
             }

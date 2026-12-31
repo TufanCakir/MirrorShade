@@ -22,6 +22,7 @@ extension WarpTool {
 }
 
 struct FillPanel: View {
+    @Environment(\.locale) private var locale
     @Binding var settings: FillSettings
     let selection: Set<UUID>
     let toggleFrame: (UUID) -> Void
@@ -307,7 +308,9 @@ struct FillPanel: View {
         } else if settings.scope == .category {
             Picker("Animation category", selection: $category) {
                 Text("Select").tag(nil as UUID?)
-                ForEach(tags) { Text($0.name).tag(Optional($0.id)) }
+                ForEach(tags) {
+                    Text($0.displayName(locale.identifier)).tag(Optional($0.id))
+                }
             }
         }
     }

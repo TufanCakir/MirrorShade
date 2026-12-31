@@ -10,7 +10,8 @@ struct StudioTimeline: View {
     @Binding var bone: Int
     @Binding var editing: Bool
     @Binding var visible: Bool
-    @State private var pose = false
+    @Binding var pose: Bool
+    @Binding var snap: Bool
     @AppStorage("StudioRig.presets") private var data = Data()
     @State private var saving = false
     @State private var name = ""
@@ -19,85 +20,115 @@ struct StudioTimeline: View {
         (try? JSONDecoder().decode([String: StudioRig].self, from: data)) ?? [:]
     }
 
+    let closeTimeline: () -> Void
+
     var body: some View {
-        VStack(spacing: 4) {
-            ScrollView(.horizontal, showsIndicators: false) {
+        EditorDock {
+            EditorToolRow {
+                Button(action: closeTimeline) {
+                    EditorToolLabel(icon: "slider.horizontal.3", title: "Shape")
+                }
+                Button {
+                    playing = false
+                    visible = true
+                    editing = true
+                    pose = false
+                } label: {
+                    EditorToolLabel(
+                        icon: "pencil",
+                        title: "Edit",
+                        selected: editing
+                    )
+                }
+                Button {
+                    playing = false
+                    editing = false
+                    visible = true
+                    pose = true
+                } label: {
+                    EditorToolLabel(
+                        icon: "figure.arms.open",
+                        title: "Pose",
+                        selected: pose
+                    )
+                }
+                Button {
+                    editing = false
+                    pose = false
+                } label: {
+                    EditorToolLabel(
+                        icon: "film",
+                        title: "Frames",
+                        selected: !editing && !pose
+                    )
+                }
+                Button {
+                    visible.toggle()
+                } label: {
+                    EditorToolLabel(
+                        icon: visible ? "eye" : "eye.slash",
+                        title: visible ? "Hide bones" : "Show bones",
+                        selected: visible
+                    )
+                }
+                Menu {
+                    ForEach(StudioRig.Skeleton.allCases, id: \.self) {
+                        kind in
+                        if kind != .drawing || source != nil {
+                            Button(kind.title) {
+                                clip.resetSkeleton()
+                                clip.skeleton = kind
+                                clip.source =
+                                    kind == .drawing ? source : nil
+                                clip.offsets = [:]
+                                bone = 1
+                                clip.motion =
+                                    kind == .drawing ? .original : .idle
+                            }
+                        }
+                    }
+                } label: {
+                    EditorToolLabel(
+                        icon: "figure.stand",
+                        title: clip.skeleton.title
+                    )
+                }
+                Menu {
+                    ForEach(clip.motions, id: \.self) { motion in
+                        Button(motion.title) {
+                            clip.motion = motion
+                            editing = false
+                            pose = false
+                        }
+                    }
+                } label: {
+                    EditorToolLabel(
+                        icon: "figure.walk",
+                        title: clip.motion.title
+                    )
+                }
+                Menu {
+                    ForEach(StudioRig.Skin.allCases, id: \.self) { skin in
+                        Button(skin.title) {
+                            clip.skin = skin
+                        }
+                    }
+                } label: {
+                    EditorToolLabel(
+                        icon: "paintpalette",
+                        title: clip.skin.title
+                    )
+                }
+            }
+            if editing || pose {
+                StudioBoneEditor(
+                    clip: $clip,
+                    bone: $bone,
+                    editing: $editing,
+                    snap: $snap
+                )
+            } else {
                 HStack(spacing: 6) {
-                    Button {
-                        visible.toggle()
-                    } label: {
-                        Image(systemName: visible ? "eye" : "eye.slash").frame(
-                            width: 44,
-                            height: 44
-                        ).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Show bones")
-                    Button {
-                        playing = false
-                        visible = true
-                        editing.toggle()
-                        pose = false
-                    } label: {
-                        Text("Edit").frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .foregroundStyle(
-                        editing
-                            ? MirrorShadeTheme.highlight : MirrorShadeTheme.text
-                    )
-                    Button {
-                        playing = false
-                        editing = false
-                        visible = true
-                        pose.toggle()
-                    } label: {
-                        Text("Pose").frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .foregroundStyle(
-                        pose
-                            ? MirrorShadeTheme.highlight : MirrorShadeTheme.text
-                    )
-                    Menu {
-                        ForEach(StudioRig.Skeleton.allCases, id: \.self) {
-                            kind in
-                            if kind != .drawing || source != nil {
-                                Button(LocalizedStringKey(kind.rawValue)) {
-                                    clip.edited = nil
-                                    clip.roles = nil
-                                    clip.depths = nil
-                                    clip.tilt = nil
-                                    clip.skeleton = kind
-                                    clip.source =
-                                        kind == .drawing ? source : nil
-                                    clip.offsets = [:]
-                                    bone = 1
-                                    clip.motion =
-                                        kind == .drawing ? .original : .idle
-                                }
-                            }
-                        }
-                    } label: {
-                        badge(clip.skeleton.rawValue, "figure.stand")
-                    }
-                    Menu {
-                        ForEach(clip.motions, id: \.self) { motion in
-                            Button(LocalizedStringKey(motion.rawValue)) {
-                                clip.motion = motion
-                            }
-                        }
-                    } label: {
-                        badge(clip.motion.rawValue, "figure.walk")
-                    }
-                    Menu {
-                        ForEach(StudioRig.Skin.allCases, id: \.self) { skin in
-                            Button(LocalizedStringKey(skin.rawValue)) {
-                                clip.skin = skin
-                            }
-                        }
-                    } label: {
-                        badge(clip.skin.rawValue, "paintpalette")
-                    }
                     ColorPicker(
                         "Custom skin",
                         selection: Binding(
@@ -148,13 +179,6 @@ struct StudioTimeline: View {
                         )
                     }
                     .accessibilityLabel("Animation presets")
-                }
-                .padding(.horizontal, 6)
-            }
-            if editing || pose {
-                StudioBoneEditor(clip: $clip, bone: $bone, editing: $editing)
-            } else {
-                HStack {
                     Menu {
                         ForEach([0.5, 1, 1.5, 2], id: \.self) { speed in
                             Button {
@@ -175,56 +199,10 @@ struct StudioTimeline: View {
                         format: .percent.precision(.fractionLength(0))
                     )
                 }
-            }
-            HStack(spacing: 6) {
-                Button {
-                    if frame == 24 { frame = 0 }
-                    playing.toggle()
-                } label: {
-                    Image(systemName: playing ? "pause.fill" : "play.fill")
-                        .frame(width: 36, height: 44)
-                }
-                .accessibilityLabel(playing ? "Pause" : "Play")
-                .disabled(!ready || editing)
-                ScrollViewReader { reader in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 3) {
-                            ForEach(0...24, id: \.self) { index in
-                                Button {
-                                    playing = false
-                                    frame = index
-                                } label: {
-                                    Text(index, format: .number)
-                                        .frame(width: 34, height: 36)
-                                        .background(
-                                            frame == index
-                                                ? MirrorShadeTheme.accent
-                                                : MirrorShadeTheme.button,
-                                            in: .rect(cornerRadius: 7)
-                                        )
-                                }
-                                .id(index)
-                            }
-                        }
-                    }
-                    .onChange(of: frame, initial: true) { _, value in
-                        reader.scrollTo(value)
-                    }
-                }
-                Button("Loop", systemImage: "repeat") { loop.toggle() }
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(
-                        loop
-                            ? MirrorShadeTheme.highlight
-                            : MirrorShadeTheme.muted
-                    )
-                    .frame(width: 36, height: 44)
-                    .accessibilityAddTraits(loop ? .isSelected : [])
+                playbackControls
             }
         }
         .font(.caption.bold().monospacedDigit())
-        .padding(.horizontal, 8)
-        .background(MirrorShadeTheme.panel, in: .rect(cornerRadius: 16))
         .alert("Save preset", isPresented: $saving) {
             TextField("Name", text: $name)
             Button("Cancel", role: .cancel) {}
@@ -243,10 +221,91 @@ struct StudioTimeline: View {
         }
     }
 
-    private func badge(_ title: String, _ symbol: String) -> some View {
-        Label(LocalizedStringKey(title), systemImage: symbol)
-            .foregroundStyle(MirrorShadeTheme.highlight)
-            .frame(minHeight: 44)
+    private var playbackControls: some View {
+        HStack(spacing: 6) {
+            Button {
+                if frame == 24 { frame = 0 }
+                playing.toggle()
+            } label: {
+                Image(systemName: playing ? "pause.fill" : "play.fill")
+                    .frame(width: 36, height: 44)
+            }
+            .accessibilityLabel(playing ? "Pause" : "Play")
+            .disabled(!ready || editing)
+            ScrollViewReader { reader in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 3) {
+                        ForEach(0...24, id: \.self) { index in
+                            Button {
+                                playing = false
+                                frame = index
+                            } label: {
+                                Text(index, format: .number)
+                                    .frame(width: 34, height: 36)
+                                    .background(
+                                        frame == index
+                                            ? MirrorShadeTheme.accent
+                                            : MirrorShadeTheme.button,
+                                        in: .rect(cornerRadius: 7)
+                                    )
+                            }
+                            .id(index)
+                        }
+                    }
+                }
+                .onChange(of: frame, initial: true) { _, value in
+                    reader.scrollTo(value)
+                }
+            }
+            Button("Loop", systemImage: "repeat") { loop.toggle() }
+                .labelStyle(.iconOnly)
+                .foregroundStyle(
+                    loop
+                        ? MirrorShadeTheme.highlight
+                        : MirrorShadeTheme.muted
+                )
+                .frame(width: 36, height: 44)
+                .accessibilityAddTraits(loop ? .isSelected : [])
+        }
     }
+}
 
+extension StudioRig.Skeleton {
+    fileprivate var title: LocalizedStringKey {
+        switch self {
+        case .drawing: "2D"
+        case .humanoid: "Humanoid"
+        case .creature: "Creature"
+        case .serpent: "Serpent"
+        }
+    }
+}
+
+extension StudioRig.Motion {
+    fileprivate var title: LocalizedStringKey {
+        switch self {
+        case .original: "2D"
+        case .idle: "Idle"
+        case .walk: "Walk"
+        case .run: "Run"
+        case .jump: "Jump"
+        case .attack: "Attack"
+        case .hurt: "Hurt"
+        case .death: "Death"
+        case .fly: "Fly"
+        case .swim: "Swim"
+        }
+    }
+}
+
+extension StudioRig.Skin {
+    fileprivate var title: LocalizedStringKey {
+        switch self {
+        case .original: "Original"
+        case .metal: "Metal"
+        case .crimson: "Crimson"
+        case .shadow: "Shadow"
+        case .custom: "Custom"
+        }
+    }
 }

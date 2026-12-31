@@ -15,7 +15,13 @@ final class GameViewModel {
     private var clips: [String: [[SIMD4<Float>]]] = [:]
     @ObservationIgnored var game = GameModel()
     private var playback: AnimationPlaybackController?
-    var playingClip = false
+    private(set) var playingClip = false
+    private(set) var canAnimate = false
+    var animationEnabled = false {
+        didSet {
+            if !animationEnabled { stopAnimation() }
+        }
+    }
     var overhead = false
     var night = false
     var hitboxes = false
@@ -34,6 +40,8 @@ final class GameViewModel {
         )
         mesh = character.findEntity(named: "Drawing") as? ModelEntity
         rest = mesh?.jointTransforms ?? []
+        canAnimate = !rest.isEmpty && !clips.isEmpty
+        animationEnabled = false
         let bounds = character.visualBounds(relativeTo: nil)
         let scale = 1 / max(0.001, bounds.extents.y, bounds.extents.x)
         character.scale = SIMD3(repeating: scale)
@@ -87,14 +95,23 @@ final class GameViewModel {
     }
 
     func toggleClip() {
-        if let playback {
-            playback.stop()
-            self.playback = nil
-            playingClip = false
+        guard canAnimate else { return }
+        if playingClip {
+            animationEnabled = false
         } else if let mesh, let animation = mesh.availableAnimations.first {
+            animationEnabled = true
+            game.direction = .zero
             playback = mesh.playAnimation(animation.repeat())
             playingClip = true
         }
+    }
+
+    private func stopAnimation() {
+        playback?.stop()
+        playback = nil
+        playingClip = false
+        game.attackTime = 0
+        if !rest.isEmpty { mesh?.jointTransforms = rest }
     }
 
     @ObservationIgnored private var lastTick: Date?
@@ -133,7 +150,7 @@ final class GameViewModel {
         let target = game.position + SIMD3<Float>(0, 0.5, 0)
         let offset: SIMD3<Float> = overhead ? [0, 6, 0.2] : [0, 1.6, 3.1]
         camera.look(at: target, from: target + offset, relativeTo: root)
-        if playingClip { return }
+        guard animationEnabled, !playingClip else { return }
         let moving = simd_length(game.direction) > 0.05
         let action =
             game.attackTime > 0

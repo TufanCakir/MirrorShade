@@ -30,6 +30,7 @@ struct DrawingStudio: View {
 
     @State private var materials: [Entity.ID: [any RealityKit.Material]] = [:]
     @State private var entity: Entity?
+    @State private var previewRoot = Entity()
     @State private var image: CGImage?
     @State private var failure: LocalizedStringKey?
     @State private var previewURL: URL?
@@ -37,7 +38,11 @@ struct DrawingStudio: View {
     @State private var gameFolder: URL?
     @State private var shareURL: URL?
     @State private var exporting = false
-    @GestureState private var drag = CGSize.zero
+    @State private var posing = false
+    @State private var snap = true
+    @State private var projection = StudioProjection()
+    @State private var picked: Int?
+    @State private var draft: StudioRig?
 
     var body: some View {
         VStack(spacing: 6) {
@@ -50,25 +55,7 @@ struct DrawingStudio: View {
             } else {
                 Color.clear
             }
-            HStack(spacing: 4) {
-                Button {
-                    if !session.rigged { activateRig() }
-                    editing = false
-                    session.timeline.toggle()
-                } label: {
-                    Image(
-                        systemName: session.timeline
-                            ? "slider.horizontal.3" : "figure.stand"
-                    )
-                    .frame(width: 44, height: 44)
-                    .background(
-                        MirrorShadeTheme.button,
-                        in: .rect(cornerRadius: 10)
-                    )
-                }
-                .accessibilityLabel(
-                    session.timeline ? "Shape" : "Rig and animate"
-                )
+            Group {
                 if session.timeline {
                     StudioTimeline(
                         clip: $session.clip,
@@ -79,10 +66,19 @@ struct DrawingStudio: View {
                         ready: entity != nil && !updating,
                         bone: $bone,
                         editing: $editing,
-                        visible: $visible
-                    )
+                        visible: $visible,
+                        pose: $posing,
+                        snap: $snap
+                    ) {
+                        editing = false
+                        posing = false
+                        session.timeline = false
+                    }
                 } else {
-                    StudioDock(session: $session, selection: $selectedTool)
+                    StudioDock(session: $session, selection: $selectedTool) {
+                        if !session.rigged { activateRig() }
+                        session.timeline = true
+                    }
                 }
             }
             .disabled(exporting)
@@ -197,14 +193,15 @@ struct DrawingStudio: View {
                     )
                     backdrop.position.z = -0.5
                     content.add(backdrop)
-                    content.add(entity)
-                } update: { _ in
+                    content.add(previewRoot)
+                } update: { content in
+                    projection.content = content
                     entity.scale.z = session.depth / 12
                     if session.rigged,
                         let mesh = entity.findEntity(named: "Drawing")
                             as? ModelEntity
                     {
-                        var pose = session.clip
+                        var pose = draft ?? session.clip
                         if editing {
                             pose.strength = 0
                             pose.offsets = [:]
@@ -216,30 +213,63 @@ struct DrawingStudio: View {
                             restY: rootRestY
                         )
                         overlay?.update(
+                            projection: projection,
                             mesh: mesh,
                             clip: pose,
                             selection: bone,
-                            visible: session.timeline && visible
+                            visible: session.timeline && visible,
+                            editing: editing
                         )
                     }
-                    let yaw = Float(session.angle.width + drag.width / 120)
-                    let pitch = Float(session.angle.height + drag.height / 120)
+                    let yaw = Float(session.angle.width)
+                    let pitch = Float(session.angle.height)
                     entity.orientation =
                         simd_quatf(angle: pitch, axis: [1, 0, 0])
                         * simd_quatf(angle: yaw, axis: [0, 1, 0])
                 }
-                .id(entity.id)
                 .onChange(of: session.wireframe) { _, _ in
                     applyMaterials(entity)
                 }
-                .gesture(
-                    DragGesture().updating($drag) { value, state, _ in
-                        state = value.translation
-                    }.onEnded { value in
-                        session.angle.width += value.translation.width / 120
-                        session.angle.height += value.translation.height / 120
-                    }
-                )
+                .overlay {
+                    StudioGestures(
+                        manipulate: session.timeline && visible
+                            && (editing || posing),
+                        pick: { point in
+                            picked = overlay?.nearest(point)
+                            if let picked {
+                                playing = false
+                                bone = picked
+                            }
+                        },
+                        move: { start, current, ended in
+                            guard let picked, let overlay else { return }
+                            let moved = overlay.moved(
+                                session.clip,
+                                index: picked,
+                                from: start,
+                                to: current,
+                                editing: editing,
+                                snap: snap
+                            )
+                            if ended {
+                                if start != current { session.clip = moved }
+                                draft = nil
+                                self.picked = nil
+                            } else {
+                                draft = moved
+                            }
+                        },
+                        rotate: { delta in
+                            session.angle.width += delta.width / 120
+                            session.angle.height += delta.height / 120
+                        }
+                    )
+                }
+                .onDisappear {
+                    projection.content = nil
+                    draft = nil
+                    picked = nil
+                }
                 .overlay { if updating { ProgressView() } }
             } else {
                 Spacer()
@@ -502,6 +532,9 @@ struct DrawingStudio: View {
                 mesh.addChild(bones.root)
                 overlay = bones
             }
+            // Keep the camera and rendering surface alive across mesh rebuilds.
+            previewRoot.children.removeAll()
+            previewRoot.addChild(root)
             entity = root
         } catch DrawingUSDZ.Failure.empty {
             guard !Task.isCancelled else { return }
@@ -573,9 +606,8 @@ struct DrawingStudio: View {
             switch destination {
             case .game, .kit:
                 playing = false
-                if !session.rigged { activateRig() }
+                let clip = session.rigged ? session.clip : nil
                 let url = try await makeFile(millimeters: session.depth)
-                let clip = session.clip
                 let archive = destination == .kit
                 let result = try await Task.detached(priority: .userInitiated) {
                     try StudioGameKit.prepare(
@@ -587,6 +619,7 @@ struct DrawingStudio: View {
                 if archive {
                     shareURL = result
                 } else {
+                    previewRoot.children.removeAll()
                     entity = nil
                     overlay = nil
                     materials.removeAll()

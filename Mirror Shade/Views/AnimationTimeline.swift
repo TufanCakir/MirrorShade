@@ -273,7 +273,12 @@ struct AnimationTimeline: View {
             .contentShape(Rectangle())
         }
         .accessibilityLabel("Frame \(index + 1)")
-        .accessibilityValue(Text(verbatim: model.tag(for: frame)?.name ?? ""))
+        .accessibilityValue(
+            Text(
+                verbatim: model.tag(for: frame)?.displayName(model.appLanguage)
+                    ?? ""
+            )
+        )
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
             Button("Select frames", systemImage: "checkmark.circle") {
@@ -283,7 +288,7 @@ struct AnimationTimeline: View {
             }
             ForEach(model.tags) { tag in
                 Button(
-                    tag.name,
+                    tag.displayName(model.appLanguage),
                     systemImage: frame.tagID == tag.id ? "checkmark" : "tag"
                 ) {
                     model.assignTag(tag.id, toFrameAt: index)

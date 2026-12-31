@@ -31,16 +31,27 @@ struct AnimationTagsBar: View {
             .help("Tags")
         }
         .confirmationDialog(
-            "Delete all frames tagged \(pending?.name ?? "")?",
-            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-            titleVisibility: .visible, presenting: pending
+            "Delete all frames tagged \(pending?.displayName(model.appLanguage) ?? "")?",
+            isPresented: Binding(
+                get: { pending != nil },
+                set: { if !$0 { pending = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pending
         ) { tag in
-            Button("Delete \(model.frameCount(for: tag)) frames", role: .destructive) {
-                model.deleteFrames(Set(model.frames.filter { $0.tagID == tag.id }.map(\.id)))
+            Button(
+                "Delete \(model.frameCount(for: tag)) frames",
+                role: .destructive
+            ) {
+                model.deleteFrames(
+                    Set(model.frames.filter { $0.tagID == tag.id }.map(\.id))
+                )
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("This clears undo history. If all frames are deleted, one blank frame remains.")
+            Text(
+                "This clears undo history. If all frames are deleted, one blank frame remains."
+            )
         }
         .buttonStyle(.plain)
         .fixedSize(horizontal: false, vertical: true)
@@ -55,8 +66,11 @@ struct AnimationTagsBar: View {
         } label: {
             HStack(spacing: 4) {
                 Circle().fill(color).frame(width: 7, height: 7)
-                Text(verbatim: tag?.name ?? model.localizedName("All frames"))
-                    .fontWeight(.semibold)
+                Text(
+                    verbatim: tag?.displayName(model.appLanguage)
+                        ?? model.localizedName("All frames")
+                )
+                .fontWeight(.semibold)
                 Text(count, format: .number)
                     .monospacedDigit().opacity(0.8)
             }
@@ -77,7 +91,11 @@ struct AnimationTagsBar: View {
         }
         .contextMenu {
             if let tag, count > 0 {
-                Button("Delete frames with this tag", systemImage: "trash", role: .destructive) {
+                Button(
+                    "Delete frames with this tag",
+                    systemImage: "trash",
+                    role: .destructive
+                ) {
                     pending = tag
                 }
             }

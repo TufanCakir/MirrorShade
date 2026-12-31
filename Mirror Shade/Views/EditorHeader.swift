@@ -25,7 +25,7 @@ struct EditorHeader<StudioActions: View>: View {
     }
 
     private var animationName: String {
-        model.selectedTag?.name
+        model.selectedTag?.displayName(model.appLanguage)
             ?? model.localizedName("All frames")
     }
 

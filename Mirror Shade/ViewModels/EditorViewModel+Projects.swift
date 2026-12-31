@@ -209,7 +209,7 @@ extension EditorViewModel {
         referenceVisible = true
         includeReferenceInExport = false
         playground = PlaygroundLayout()
-        projectName = localizedName("New project")
+        projectName = String(localized: "New project", bundle: languageBundle)
         frames = [AnimationFrame(name: "Frame 1")]
         currentFrameIndex = 0
         strokes = []

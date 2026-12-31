@@ -10,6 +10,7 @@ struct LayerPanel: View {
         if let index = LayerKind.custom.firstIndex(of: model.layer) {
             return String(
                 localized: "Layer \(index + 1)",
+                bundle: model.languageBundle,
                 locale: Locale(identifier: model.appLanguage)
             )
         }
