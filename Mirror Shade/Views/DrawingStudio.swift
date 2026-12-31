@@ -18,7 +18,12 @@ struct StudioSession {
 struct DrawingStudio: View {
     let model: EditorViewModel
     @Binding var session: StudioSession
+    @Binding var showStudio: Bool
     @State private var selectedTool: StudioTool?
+    @State private var overlay: StudioBoneOverlay?
+    @State private var editing = false
+    @State private var visible = true
+    @State private var bone = 1
     @State private var rootRestY: Float = 0
     @State private var playing = false
     @State private var updating = true
@@ -29,18 +34,26 @@ struct DrawingStudio: View {
     @State private var failure: LocalizedStringKey?
     @State private var previewURL: URL?
     @State private var photoURL: URL?
+    @State private var gameFolder: URL?
     @State private var shareURL: URL?
     @State private var exporting = false
     @GestureState private var drag = CGSize.zero
 
     var body: some View {
         VStack(spacing: 6) {
+            EditorHeader(model: model, showStudio: $showStudio) {
+                previewActions
+            }
             studioToolbar
-            preview
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+            if gameFolder == nil && photoURL == nil {
+                preview.clipShape(RoundedRectangle(cornerRadius: 10))
+            } else {
+                Color.clear
+            }
             HStack(spacing: 4) {
                 Button {
                     if !session.rigged { activateRig() }
+                    editing = false
                     session.timeline.toggle()
                 } label: {
                     Image(
@@ -63,7 +76,10 @@ struct DrawingStudio: View {
                         playing: $playing,
                         loop: $session.loop,
                         source: sourceRig,
-                        ready: entity != nil && !updating
+                        ready: entity != nil && !updating,
+                        bone: $bone,
+                        editing: $editing,
+                        visible: $visible
                     )
                 } else {
                     StudioDock(session: $session, selection: $selectedTool)
@@ -115,6 +131,19 @@ struct DrawingStudio: View {
                 )
             }
         }
+        .fullScreenCover(
+            isPresented: Binding(
+                get: { gameFolder != nil },
+                set: { if !$0 { gameFolder = nil } }
+            )
+        ) {
+            if let gameFolder { GameView(folder: gameFolder) }
+        }
+        .onChange(of: gameFolder) { old, new in
+            if let old, new == nil {
+                try? FileManager.default.removeItem(at: old)
+            }
+        }
         .task(id: playing) {
             while playing && !Task.isCancelled {
                 let delay = 1 / (24 * session.clip.speed)
@@ -145,8 +174,8 @@ struct DrawingStudio: View {
                 }
             }
         }
-        .task(id: previewSettings) {
-            await prepare()
+        .task(id: gameFolder == nil ? previewSettings : nil) {
+            if gameFolder == nil { await prepare() }
         }
     }
 
@@ -175,10 +204,22 @@ struct DrawingStudio: View {
                         let mesh = entity.findEntity(named: "Drawing")
                             as? ModelEntity
                     {
-                        session.clip.apply(
+                        var pose = session.clip
+                        if editing {
+                            pose.strength = 0
+                            pose.offsets = [:]
+                            pose.tilt = nil
+                        }
+                        pose.apply(
                             to: mesh,
                             frame: session.frame,
                             restY: rootRestY
+                        )
+                        overlay?.update(
+                            mesh: mesh,
+                            clip: pose,
+                            selection: bone,
+                            visible: session.timeline && visible
                         )
                     }
                     let yaw = Float(session.angle.width + drag.width / 120)
@@ -229,6 +270,7 @@ struct DrawingStudio: View {
                 if session.rigged {
                     Button("Disable rig", systemImage: "stop.circle") {
                         playing = false
+                        editing = false
                         session.rigged = false
                         session.timeline = false
                     }
@@ -283,13 +325,27 @@ struct DrawingStudio: View {
             toolbarButton("Reset view", "arrow.counterclockwise") {
                 session.angle = StudioSession().angle
             }
+            toolbarButton("RealityKit game (ZIP)", "archivebox") {
+                Task { await present(.kit) }
+            }
+            .disabled(updating || entity == nil)
+        }
+        .buttonStyle(.plain)
+        .disabled(exporting)
+    }
+
+    private var previewActions: some View {
+        HStack(spacing: 0) {
+            toolbarButton("Game Preview", "gamecontroller.fill", active: true) {
+                Task { await present(.game) }
+            }
+            toolbarButton("Quick Look", "eye") {
+                Task { await present(.preview) }
+            }
+            toolbarButton("Photo Studio", "camera") {
+                Task { await present(.photo) }
+            }
             Menu {
-                Button("Quick Look", systemImage: "eye") {
-                    Task { await present(.preview) }
-                }
-                Button("Photo Studio", systemImage: "camera") {
-                    Task { await present(.photo) }
-                }
                 Section("Apple Formats") {
                     ForEach(StudioExport.allCases.prefix(5), id: \.self) {
                         format in
@@ -313,12 +369,12 @@ struct DrawingStudio: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("Preview and export")
-            .disabled(updating || entity == nil)
-            .overlay { if exporting { ProgressView() } }
+            .accessibilityLabel("Export 3D Model")
+            .help("Export 3D Model")
         }
-        .buttonStyle(.plain)
-        .disabled(exporting)
+        .disabled(exporting || updating || entity == nil)
+        .opacity(exporting || updating || entity == nil ? 0.5 : 1)
+        .overlay { if exporting { ProgressView() } }
     }
 
     private func toolbarButton(
@@ -358,7 +414,9 @@ struct DrawingStudio: View {
             }
             node.components.set(component)
         }
-        for child in node.children { applyMaterials(child) }
+        for child in node.children where child !== overlay?.root {
+            applyMaterials(child)
+        }
     }
 
     private var sourceRig: SpriteRig? {
@@ -389,7 +447,10 @@ struct DrawingStudio: View {
             settings.clip = StudioRig(
                 skeleton: session.clip.skeleton,
                 skin: session.clip.skin,
-                source: session.clip.source
+                source: session.clip.source,
+                edited: session.clip.edited,
+                depths: session.clip.depths,
+                tint: session.clip.tint
             )
         }
         return settings
@@ -431,6 +492,16 @@ struct DrawingStudio: View {
             if session.wireframe { applyMaterials(root) }
             let mesh = drawing.findEntity(named: "Drawing") as? ModelEntity
             rootRestY = mesh?.jointTransforms.first?.translation.y ?? 0
+            overlay = nil
+            if session.rigged, let mesh, let image {
+                let bones = StudioBoneOverlay(
+                    clip: session.clip,
+                    bounds: bounds,
+                    image: image
+                )
+                mesh.addChild(bones.root)
+                overlay = bones
+            }
             entity = root
         } catch DrawingUSDZ.Failure.empty {
             guard !Task.isCancelled else { return }
@@ -488,8 +559,8 @@ struct DrawingStudio: View {
         }
     }
 
-    private enum Destination {
-        case preview, photo
+    private enum Destination: Equatable {
+        case preview, photo, game, kit
         case file(StudioExport)
     }
 
@@ -500,6 +571,27 @@ struct DrawingStudio: View {
         defer { exporting = false }
         do {
             switch destination {
+            case .game, .kit:
+                playing = false
+                if !session.rigged { activateRig() }
+                let url = try await makeFile(millimeters: session.depth)
+                let clip = session.clip
+                let archive = destination == .kit
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try StudioGameKit.prepare(
+                        model: url,
+                        clip: clip,
+                        archive: archive
+                    )
+                }.value
+                if archive {
+                    shareURL = result
+                } else {
+                    entity = nil
+                    overlay = nil
+                    materials.removeAll()
+                    gameFolder = result
+                }
             case .preview:
                 previewURL = try await makeFile(millimeters: session.depth)
             case .photo:

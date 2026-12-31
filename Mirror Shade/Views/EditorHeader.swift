@@ -1,9 +1,10 @@
 import SwiftUI
 
-struct EditorHeader: View {
+struct EditorHeader<StudioActions: View>: View {
 
     let model: EditorViewModel
     @Binding var showStudio: Bool
+    @ViewBuilder let studioActions: () -> StudioActions
 
     private var hasSaved: Bool {
         model.lastSavedAt != nil
@@ -34,7 +35,9 @@ struct EditorHeader: View {
 
             Spacer(minLength: 2)
 
-            if !showStudio {
+            if showStudio {
+                studioActions()
+            } else {
                 historyControls
                 projectControls
                 exportMenu

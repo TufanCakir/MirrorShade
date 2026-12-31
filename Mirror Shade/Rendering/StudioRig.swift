@@ -47,6 +47,7 @@ nonisolated struct StudioRig: Equatable, Codable, Sendable {
         case metal = "Metal"
         case crimson = "Crimson"
         case shadow = "Shadow"
+        case custom = "Custom"
     }
 
     var skeleton: Skeleton = .humanoid
@@ -56,6 +57,11 @@ nonisolated struct StudioRig: Equatable, Codable, Sendable {
     var speed = 1.0
     var offsets: [Int: Double] = [:]
     var source: SpriteRig?
+    var edited: SpriteRig?
+    var depths: [Int: Float]?
+    var tilt: [Int: SIMD2<Double>]?
+    var roles: [Int]?
+    var tint: SIMD4<Double>?
 
     var motions: [Motion] {
         switch skeleton {
@@ -68,6 +74,7 @@ nonisolated struct StudioRig: Equatable, Codable, Sendable {
     }
 
     var rig: SpriteRig {
+        if let edited { return edited }
         if skeleton == .drawing, let source { return source }
         let points: [(Double, Double)]
         let parents: [Int]
@@ -118,12 +125,14 @@ nonisolated struct StudioRig: Equatable, Codable, Sendable {
     func rotation(_ i: Int, phase: Double, rig: SpriteRig) -> simd_quatf {
         let t = phase * 2 * Double.pi
         let wave = sin(t)
+        let index = i
+        let i = roles?[index] ?? index
         let side = i.isMultiple(of: 2) ? -1.0 : 1.0
         var x = 0.0
         var y = 0.0
         var z = 0.0
         switch motion {
-        case .original: z = i == 0 ? 0 : -rig.angle(i) * wave
+        case .original: z = i == 0 ? 0 : -rig.angle(index) * wave
         case .idle: z = i == 0 ? 0 : 4 * sin(t - Double(i) * 0.45)
         case .walk, .run:
             let swing = (motion == .walk ? 24.0 : 43.0) * side * wave
@@ -139,11 +148,77 @@ nonisolated struct StudioRig: Equatable, Codable, Sendable {
         case .swim: y = i == 0 ? 0 : 22 * sin(t - Double(i) * 0.9)
         }
         let unit = strength * .pi / 180
-        return simd_quatf(angle: Float(x * unit), axis: [1, 0, 0])
-            * simd_quatf(angle: Float(y * unit), axis: [0, 1, 0])
+        let angles = tilt?[index] ?? .zero
+        return simd_quatf(
+            angle: Float(x * unit + angles.x * .pi / 180),
+            axis: [1, 0, 0]
+        )
             * simd_quatf(
-                angle: Float(z * unit + (offsets[i] ?? 0) * .pi / 180),
+                angle: Float(y * unit + angles.y * .pi / 180),
+                axis: [0, 1, 0]
+            )
+            * simd_quatf(
+                angle: Float(z * unit + (offsets[index] ?? 0) * .pi / 180),
                 axis: [0, 0, 1]
             )
+    }
+}
+
+nonisolated extension StudioRig {
+    mutating func addBone(parent: Int) {
+        var copy = rig
+        guard copy.joints.count < 64 else { return }
+        roles = (roles ?? Array(copy.joints.indices)) + [64]
+        copy.addChild(to: parent)
+        edited = copy
+        setDepth(copy.joints.count - 1, depths?[parent] ?? 0)
+    }
+
+    mutating func setDepth(_ index: Int, _ value: Float) {
+        if depths == nil { depths = [:] }
+        depths?[index] = value
+    }
+
+    mutating func deleteBone(_ index: Int) {
+        let old = rig
+        guard index > 0, old.joints.count > 2,
+            old.joints.indices.contains(index)
+        else { return }
+        let keep = old.joints.indices.filter { $0 != index }
+        var copy = old
+        copy.joints = keep.map { old.joints[$0] }
+        copy.boneNames = keep.map { old.boneName($0) }
+        copy.angles = keep.map { old.angle($0) }
+        copy.bindings = nil
+        copy.parents = keep.map { i in
+            let parent =
+                old.parent(i) == index ? old.parent(index) : old.parent(i)
+            return parent > index ? parent - 1 : parent
+        }
+        // Keep motion roles stable and attach surviving children to the grandparent.
+        roles = keep.map { roles?[$0] ?? $0 }
+        func remap<T>(_ values: [Int: T]) -> [Int: T] {
+            var result: [Int: T] = [:]
+            for (new, previous) in keep.enumerated() {
+                result[new] = values[previous]
+            }
+            return result
+        }
+        offsets = remap(offsets)
+        tilt = remap(tilt ?? [:])
+        depths = remap(depths ?? [:])
+        edited = copy
+    }
+
+    func points(center: SIMD3<Float>, size: SIMD3<Float>) -> [SIMD3<Float>] {
+        let bones = rig
+        return bones.joints.indices.map { index in
+            let p = bones.joints[index]
+            return SIMD3(
+                center.x + (Float(p.x) - 0.5) * size.x,
+                center.y + (0.5 - Float(p.y)) * size.y,
+                (depths?[index] ?? 0) * size.z
+            )
+        }
     }
 }

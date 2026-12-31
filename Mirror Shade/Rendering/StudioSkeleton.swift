@@ -26,14 +26,9 @@ nonisolated struct StudioSkeleton {
         // Saved 2D joints use canvas coordinates. Templates fit the visible bounds.
         let w = clip.skeleton == .drawing ? Float(width) * unit : hi.x - lo.x
         let h = clip.skeleton == .drawing ? Float(height) * unit : hi.y - lo.y
-        let left = clip.skeleton == .drawing ? -w / 2 : lo.x
-        let top = clip.skeleton == .drawing ? h / 2 : hi.y
-        let joints = rig.joints.map {
-            CGPoint(
-                x: Double(left) + $0.x * Double(w),
-                y: Double(top) - $0.y * Double(h)
-            )
-        }
+        let center =
+            clip.skeleton == .drawing ? SIMD3<Float>.zero : (lo + hi) / 2
+        let joints = clip.points(center: center, size: [w, h, hi.z - lo.z])
         let ids = joints.indices
         let pivots = ids.map { joints[rig.parent($0)] }
         var paths = [String]()
@@ -45,18 +40,18 @@ nonisolated struct StudioSkeleton {
                 (i == 0 ? "" : paths[rig.parent(i)] + "/") + "J\(i)_\(name)"
             )
         }
-        func matrix(_ p: CGPoint) -> String {
-            "((1,0,0,0),(0,1,0,0),(0,0,1,0),(\(p.x),\(p.y),0,1))"
+        func matrix(_ p: SIMD3<Float>) -> String {
+            "((1,0,0,0),(0,1,0,0),(0,0,1,0),(\(p.x),\(p.y),\(p.z),1))"
         }
         let local = ids.map { i in
-            let parent = i == 0 ? CGPoint.zero : pivots[rig.parent(i)]
-            return CGPoint(x: pivots[i].x - parent.x, y: pivots[i].y - parent.y)
+            let parent = i == 0 ? SIMD3<Float>.zero : pivots[rig.parent(i)]
+            return pivots[i] - parent
         }
         let names = paths.map { "\"\($0)\"" }.joined(separator: ",")
         let translations = (0...24).map { frame in
             let values = ids.map { i in
-                let y = local[i].y + (i == 0 ? clip.lift(frame) : 0)
-                return "(\(local[i].x),\(y),0)"
+                let y = local[i].y + (i == 0 ? Float(clip.lift(frame)) : 0)
+                return "(\(local[i].x),\(y),\(local[i].z))"
             }
             return "\(frame): [\(values.joined(separator: ","))]"
         }
@@ -88,22 +83,24 @@ nonisolated struct StudioSkeleton {
                 }
             }
             """
-        // Both sides of a column and the side walls share its four strongest influences.
+        // Recompute the nearest four segments in 3D when a joint leaves the center plane.
         let reach = max(Double(unit), Double(min(w, h)) * rig.radius)
         var indices = [String]()
         var weights = [String]()
-        for k in stride(from: 0, to: positions.count, by: 2) {
+        let planar = joints.allSatisfy { $0.z == 0 }
+        for k in stride(from: 0, to: positions.count, by: planar ? 2 : 1) {
             if k % 1024 == 0 { try Task.checkCancellation() }
-            let point = CGPoint(
-                x: Double(positions[k].x),
-                y: Double(positions[k].y)
-            )
+            var point = positions[k]
+            if planar { point.z = 0 }
             var links: [(Int, Double)] = []
             var nearest = (0, Double.infinity)
             for i in ids.dropFirst() {
-                let d = Double(
-                    SpriteRig.distanceSquared(point, pivots[i], joints[i])
-                ).squareRoot()
+                let segment = joints[i] - pivots[i]
+                let delta = point - pivots[i]
+                let t =
+                    simd_dot(delta, segment)
+                    / max(1e-12, simd_length_squared(segment))
+                let d = Double(simd_length(delta - segment * min(1, max(0, t))))
                 if d < nearest.1 { nearest = (i, d) }
                 if d < reach {
                     let f = 1 - d / reach
@@ -119,8 +116,8 @@ nonisolated struct StudioSkeleton {
             let weight = four.map { String(Float($0.1 / total)) }.joined(
                 separator: ","
             )
-            indices.append(index + "," + index)
-            weights.append(weight + "," + weight)
+            indices.append(planar ? index + "," + index : index)
+            weights.append(planar ? weight + "," + weight : weight)
         }
         binding = """
             rel skel:skeleton = </Drawing/Rig>

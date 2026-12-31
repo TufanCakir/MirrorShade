@@ -62,11 +62,16 @@ struct ContentView: View {
 
     private var editor: some View {
         VStack(spacing: 4) {
-            EditorHeader(model: model, showStudio: $showStudio)
-
             if #available(iOS 18.0, *), showStudio {
-                DrawingStudio(model: model, session: $studio)
+                DrawingStudio(
+                    model: model,
+                    session: $studio,
+                    showStudio: $showStudio
+                )
             } else {
+                EditorHeader(model: model, showStudio: $showStudio) {
+                    EmptyView()
+                }
                 drawingTools
             }
         }

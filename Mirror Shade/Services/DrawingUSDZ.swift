@@ -237,7 +237,9 @@ nonisolated enum DrawingUSDZ {
             """
         // Bake the tint into the texture for viewers that ignore USD shader scaling.
         var texture = UIImage(cgImage: image)
-        if let skin = settings.clip?.skin, skin == .crimson || skin == .shadow {
+        if let skin = settings.clip?.skin,
+            skin == .crimson || skin == .shadow || skin == .custom
+        {
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
             let rect = CGRect(origin: .zero, size: texture.size)
@@ -245,21 +247,20 @@ nonisolated enum DrawingUSDZ {
             texture = UIGraphicsImageRenderer(size: rect.size, format: format)
                 .image { context in
                     original.draw(in: rect)
-                    let tint =
-                        skin == .crimson
-                        ? UIColor(
-                            red: 0.9,
-                            green: 0.04,
-                            blue: 0.14,
-                            alpha: 0.62
-                        )
-                        : UIColor(
-                            red: 0.08,
-                            green: 0.04,
-                            blue: 0.18,
-                            alpha: 0.8
-                        )
-                    tint.setFill()
+                    let custom =
+                        settings.clip?.tint ?? SIMD4(0.35, 0.3, 0.9, 0.6)
+                    let rgba =
+                        skin == .custom
+                        ? custom
+                        : skin == .crimson
+                            ? SIMD4(0.9, 0.04, 0.14, 0.62)
+                            : SIMD4(0.08, 0.04, 0.18, 0.8)
+                    UIColor(
+                        red: rgba.x,
+                        green: rgba.y,
+                        blue: rgba.z,
+                        alpha: rgba.w
+                    ).setFill()
                     context.cgContext.setBlendMode(.sourceAtop)
                     context.cgContext.fill(rect)
                 }

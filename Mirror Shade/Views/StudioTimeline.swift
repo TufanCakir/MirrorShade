@@ -7,8 +7,10 @@ struct StudioTimeline: View {
     @Binding var loop: Bool
     let source: SpriteRig?
     let ready: Bool
-    @State private var bone = 1
-    @State private var editBone = false
+    @Binding var bone: Int
+    @Binding var editing: Bool
+    @Binding var visible: Bool
+    @State private var pose = false
     @AppStorage("StudioRig.presets") private var data = Data()
     @State private var saving = false
     @State private var name = ""
@@ -20,12 +22,51 @@ struct StudioTimeline: View {
     var body: some View {
         VStack(spacing: 4) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                HStack(spacing: 6) {
+                    Button {
+                        visible.toggle()
+                    } label: {
+                        Image(systemName: visible ? "eye" : "eye.slash").frame(
+                            width: 44,
+                            height: 44
+                        ).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Show bones")
+                    Button {
+                        playing = false
+                        visible = true
+                        editing.toggle()
+                        pose = false
+                    } label: {
+                        Text("Edit").frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .foregroundStyle(
+                        editing
+                            ? MirrorShadeTheme.highlight : MirrorShadeTheme.text
+                    )
+                    Button {
+                        playing = false
+                        editing = false
+                        visible = true
+                        pose.toggle()
+                    } label: {
+                        Text("Pose").frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .foregroundStyle(
+                        pose
+                            ? MirrorShadeTheme.highlight : MirrorShadeTheme.text
+                    )
                     Menu {
                         ForEach(StudioRig.Skeleton.allCases, id: \.self) {
                             kind in
                             if kind != .drawing || source != nil {
                                 Button(LocalizedStringKey(kind.rawValue)) {
+                                    clip.edited = nil
+                                    clip.roles = nil
+                                    clip.depths = nil
+                                    clip.tilt = nil
                                     clip.skeleton = kind
                                     clip.source =
                                         kind == .drawing ? source : nil
@@ -57,11 +98,35 @@ struct StudioTimeline: View {
                     } label: {
                         badge(clip.skin.rawValue, "paintpalette")
                     }
-                    Button("Edit bone", systemImage: "slider.horizontal.3") {
-                        editBone.toggle()
-                    }
-                    .labelStyle(.iconOnly)
-                    .frame(width: 40, height: 44)
+                    ColorPicker(
+                        "Custom skin",
+                        selection: Binding(
+                            get: {
+                                let t = clip.tint ?? SIMD4(0.35, 0.3, 0.9, 0.6)
+                                return Color(
+                                    red: t.x,
+                                    green: t.y,
+                                    blue: t.z,
+                                    opacity: t.w
+                                )
+                            },
+                            set: { color in
+                                var r: CGFloat = 0
+                                var g: CGFloat = 0
+                                var b: CGFloat = 0
+                                var a: CGFloat = 0
+                                if UIColor(color).getRed(
+                                    &r,
+                                    green: &g,
+                                    blue: &b,
+                                    alpha: &a
+                                ) {
+                                    clip.tint = SIMD4(r, g, b, a)
+                                    clip.skin = .custom
+                                }
+                            }
+                        )
+                    ).labelsHidden()
                     Menu {
                         Button("Save preset", systemImage: "plus") {
                             saving = true
@@ -86,32 +151,8 @@ struct StudioTimeline: View {
                 }
                 .padding(.horizontal, 6)
             }
-            if editBone {
-                HStack {
-                    Menu {
-                        ForEach(clip.rig.joints.indices, id: \.self) { index in
-                            Button {
-                                bone = index
-                            } label: {
-                                boneLabel(index)
-                            }
-                        }
-                    } label: {
-                        boneLabel(bone).lineLimit(1)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { clip.offsets[bone] ?? 0 },
-                            set: { clip.offsets[bone] = $0 }
-                        ),
-                        in: -90...90,
-                        step: 1
-                    ) { Text("Bone rotation") }
-                    Text("\(Int(clip.offsets[bone] ?? 0))°")
-                    Button("Reset", systemImage: "arrow.counterclockwise") {
-                        clip.offsets[bone] = nil
-                    }.labelStyle(.iconOnly)
-                }
+            if editing || pose {
+                StudioBoneEditor(clip: $clip, bone: $bone, editing: $editing)
             } else {
                 HStack {
                     Menu {
@@ -144,7 +185,7 @@ struct StudioTimeline: View {
                         .frame(width: 36, height: 44)
                 }
                 .accessibilityLabel(playing ? "Pause" : "Play")
-                .disabled(!ready)
+                .disabled(!ready || editing)
                 ScrollViewReader { reader in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 3) {
@@ -208,8 +249,4 @@ struct StudioTimeline: View {
             .frame(minHeight: 44)
     }
 
-    private func boneLabel(_ index: Int) -> Text {
-        if let name = clip.rig.boneName(index) { return Text(verbatim: name) }
-        return Text("Bone \(index)")
-    }
 }
