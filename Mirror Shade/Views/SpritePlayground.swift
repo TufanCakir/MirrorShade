@@ -46,7 +46,59 @@ struct SpritePlayground: View {
     @State private var failed = false
     @State private var skins: [String: UIImage] = [:]
 
+    @State private var showCustomization = false
+
     var body: some View {
+        GeometryReader { proxy in
+            let wide = proxy.size.width > proxy.size.height
+            Group {
+                if wide {
+                    if let scene {
+                        fullscreen(scene, size: proxy.size)
+                    } else {
+                        ProgressView().frame(
+                            maxWidth: .infinity,
+                            maxHeight: .infinity
+                        )
+                    }
+                } else {
+                    portrait
+                }
+            }
+            .onChange(of: proxy.size) {
+                scene?.direction = 0
+                stick = 0
+                dragOrigins.removeAll()
+                showCustomization = false
+            }
+        }
+        .onChange(of: animated) { scene?.animated = animated }
+        .onChange(of: boxes) { scene?.showBoxes = boxes }
+        .onChange(of: editing) {
+            scene?.direction = 0
+            stick = 0
+            dragOrigins.removeAll()
+            scene?.isPaused = editing
+        }
+        .sheet(item: $share) { ActivityView(items: $0.urls) }
+        .alert("Could not import or export the file.", isPresented: $failed) {
+            Button("OK") {}
+        }
+        .task {
+            guard scene == nil else { return }
+            skins = model.playground.images.compactMapValues {
+                UIImage(data: $0)
+            }
+            let prepared = PlaygroundScene(
+                size: CGSize(width: 720, height: 480)
+            )
+            await prepared.prepare(model)
+            if !Task.isCancelled { scene = prepared }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var portrait: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
@@ -70,18 +122,7 @@ struct SpritePlayground: View {
                         }
                         .aspectRatio(720.0 / 640, contentMode: .fit)
                         .scrollDisabled(editing)
-                        Toggle("Play animations", isOn: $animated)
-                            .onChange(of: animated) {
-                                scene.animated = animated
-                            }
-                        Toggle("Hitboxes", isOn: $boxes)
-                            .onChange(of: boxes) { scene.showBoxes = boxes }
-                        Toggle("Edit controls", isOn: $editing)
-                            .onChange(of: editing) {
-                                scene.direction = 0
-                                stick = 0
-                                scene.isPaused = editing
-                            }
+                        options
                         if editing { customization }
                     } else {
                         ProgressView().frame(height: 300)
@@ -94,41 +135,75 @@ struct SpritePlayground: View {
             .navigationTitle("Playground")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(
-                        "Export playable HTML",
-                        systemImage: "square.and.arrow.up"
-                    ) {
-                        guard let scene else { return }
-                        do {
-                            let url = try scene.export(layout: model.playground)
-                            share = .init(urls: [url])
-                        } catch { failed = true }
-                    }
-                    .disabled(scene == nil)
-                }
+                ToolbarItem(placement: .topBarLeading) { exportButton }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
-            .sheet(item: $share) { ActivityView(items: $0.urls) }
-            .alert("Could not import or export the file.", isPresented: $failed)
-            {
-                Button("OK") {}
-            }
-            .task {
-                guard scene == nil else { return }
-                skins = model.playground.images.compactMapValues {
-                    UIImage(data: $0)
-                }
-                let prepared = PlaygroundScene(
-                    size: CGSize(width: 720, height: 480)
-                )
-                await prepared.prepare(model)
-                if !Task.isCancelled { scene = prepared }
-            }
         }
-        .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder
+    private var options: some View {
+        Toggle("Play animations", isOn: $animated)
+        Toggle("Hitboxes", isOn: $boxes)
+        Toggle("Edit controls", isOn: $editing)
+    }
+
+    private var exportButton: some View {
+        Button("Export playable HTML", systemImage: "square.and.arrow.up") {
+            guard let scene else { return }
+            do {
+                let url = try scene.export(layout: model.playground)
+                share = .init(urls: [url])
+            } catch { failed = true }
+        }
+        .disabled(scene == nil)
+    }
+
+    private func fullscreen(_ scene: PlaygroundScene, size: CGSize) -> some View
+    {
+        let scale = min(0.78, size.width / 820, size.height / 500)
+        return ZStack(alignment: .topLeading) {
+            Color(uiColor: scene.backgroundColor).ignoresSafeArea()
+            PlaygroundSurface(scene: scene)
+                .aspectRatio(720.0 / 480, contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            ForEach(["move", "jump", "attack"], id: \.self) { key in
+                control(key, scene: scene, scale: scale, viewport: size)
+            }
+            HStack {
+                if !editing { Button("Done") { dismiss() } }
+                Spacer()
+                if editing {
+                    Button("Control", systemImage: "gamecontroller") {
+                        showCustomization = true
+                    }
+                    .popover(isPresented: $showCustomization) {
+                        ScrollView { customization.padding() }
+                            .frame(idealWidth: 350, idealHeight: 290)
+                            .presentationCompactAdaptation(.popover)
+                    }
+                    Button("Done") { editing = false }
+                } else {
+                    exportButton
+                    Menu {
+                        options
+                    } label: {
+                        Label("Settings", systemImage: "slider.horizontal.3")
+                    }
+                }
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.bordered)
+            .tint(.white)
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+        }
+        .frame(width: size.width, height: size.height)
+        .coordinateSpace(name: "stage")
     }
 
     private var customization: some View {
@@ -186,12 +261,37 @@ struct SpritePlayground: View {
         .buttonStyle(.bordered)
     }
 
-    private func control(_ key: String, scene: PlaygroundScene, scale: CGFloat)
-        -> some View
-    {
+    private func control(
+        _ key: String,
+        scene: PlaygroundScene,
+        scale: CGFloat,
+        viewport: CGSize? = nil
+    ) -> some View {
         let move = key == "move"
         let half: CGFloat = move ? 112 : 56
         let point = model.playground.positions[key] ?? .zero
+        // Keep saved positions in the original 720 × 640 export coordinate space.
+        let top: CGFloat = viewport == nil ? 0 : 56
+        let travel = max(
+            1,
+            (viewport?.height ?? 640 * scale) - top - 112 * scale
+        )
+        // Give the extra landscape width to the middle of the stage so the
+        // controls stay close to the thumbs and clear of the spawn points.
+        let extra = max(0, (viewport?.width ?? 720 * scale) - 720 * scale)
+        func screenX(_ x: CGFloat) -> CGFloat {
+            x * scale + extra * min(1, max(0, (x - 250) / 200))
+        }
+        func layoutX(_ x: CGFloat) -> CGFloat {
+            if x <= 250 * scale { return x / scale }
+            if x >= 450 * scale + extra { return (x - extra) / scale }
+            return 250 + (x - 250 * scale) / (scale + extra / 200)
+        }
+        let yScale = travel / 528
+        let center = CGPoint(
+            x: screenX(point.x),
+            y: top + 56 * scale + (point.y - 56) * yScale
+        )
         let name: LocalizedStringKey =
             move ? "Move" : key == "jump" ? "Jump" : "Attack"
         return ZStack {
@@ -235,21 +335,24 @@ struct SpritePlayground: View {
                                 720 - half,
                                 max(
                                     half,
-                                    origin.x + value.translation.width / scale
+                                    layoutX(
+                                        screenX(origin.x)
+                                            + value.translation.width
+                                    )
                                 )
                             ),
                             y: min(
                                 584,
                                 max(
                                     56,
-                                    origin.y + value.translation.height / scale
+                                    origin.y + value.translation.height / yScale
                                 )
                             )
                         )
                     } else if move {
                         stick = min(
                             56,
-                            max(-56, value.location.x / scale - point.x)
+                            max(-56, (value.location.x - center.x) / scale)
                         )
                         scene.direction = stick / 56
                     }
@@ -282,7 +385,8 @@ struct SpritePlayground: View {
                 scene.step(adjustment == .increment ? 1 : -1)
             }
         }
-        .position(x: point.x * scale, y: point.y * scale)
+        .opacity(viewport != nil && !editing ? 0.82 : 1)
+        .position(center)
         .zIndex(editing && key == selected ? 1 : 0)
     }
 }
