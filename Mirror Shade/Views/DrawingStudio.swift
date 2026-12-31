@@ -59,11 +59,17 @@ struct DrawingStudio: View {
     @State private var materials: [Entity.ID: [any RealityKit.Material]] = [:]
     @State private var entity: Entity?
     @State private var previewRoot = Entity()
+    @State private var loadedSettings: DrawingUSDZ.Settings?
     @State private var image: CGImage?
     @State private var reverseImage: CGImage?
     @State private var failure: LocalizedStringKey?
     @State private var previewURL: URL?
-    @State private var photoURL: URL?
+    private struct PhotoRequest: Identifiable {
+        let url: URL
+        var id: URL { url }
+    }
+
+    @State private var photo: PhotoRequest?
     @State private var gameFolder: URL?
     @State private var shareURL: URL?
     @State private var exporting = false
@@ -92,7 +98,8 @@ struct DrawingStudio: View {
                 previewActions
             }
             studioToolbar
-            if gameFolder == nil && photoURL == nil {
+            // Keep the RealityView and its camera attached while the photo cover is open.
+            if gameFolder == nil {
                 preview.clipShape(RoundedRectangle(cornerRadius: 10))
             } else {
                 Color.clear
@@ -158,27 +165,20 @@ struct DrawingStudio: View {
                 )
             }
         }
-        .onChange(of: photoURL) { previous, current in
-            if current == nil, let previous {
+        .onChange(of: photo?.url) { previous, current in
+            if let previous, current == nil {
                 try? FileManager.default.removeItem(
                     at: previous.deletingLastPathComponent()
                 )
             }
         }
-        .fullScreenCover(
-            isPresented: Binding(
-                get: { photoURL != nil },
-                set: { if !$0 { photoURL = nil } }
+        .fullScreenCover(item: $photo) { request in
+            StudioPhoto(
+                url: request.url,
+                angle: session.angle,
+                clip: session.rigged ? session.clip : nil,
+                frame: session.frame
             )
-        ) {
-            if let photoURL {
-                StudioPhoto(
-                    url: photoURL,
-                    angle: session.angle,
-                    clip: session.rigged ? session.clip : nil,
-                    frame: session.frame
-                )
-            }
         }
         .fullScreenCover(
             isPresented: Binding(
@@ -956,6 +956,12 @@ struct DrawingStudio: View {
     }
 
     private func prepare() async {
+        // A full-screen cover can restart the view task without changing the mesh.
+        let requestedSettings = previewSettings
+        if entity != nil, loadedSettings == requestedSettings {
+            updating = false
+            return
+        }
         updating = true
         defer { if !Task.isCancelled { updating = false } }
         failure = nil
@@ -1022,6 +1028,7 @@ struct DrawingStudio: View {
             previewRoot.children.removeAll()
             previewRoot.addChild(root)
             surface = geometry
+            loadedSettings = requestedSettings
             entity = root
         } catch DrawingUSDZ.Failure.empty {
             guard !Task.isCancelled else { return }
@@ -1130,7 +1137,9 @@ struct DrawingStudio: View {
                 previewURL = try await makeFile(millimeters: session.depth)
             case .photo:
                 playing = false
-                photoURL = try await makeFile(millimeters: session.depth)
+                photo = PhotoRequest(
+                    url: try await makeFile(millimeters: session.depth)
+                )
             case .file(let format):
                 shareURL = try await makeFile(
                     millimeters: session.depth,
