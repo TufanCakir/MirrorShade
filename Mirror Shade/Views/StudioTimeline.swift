@@ -228,7 +228,8 @@ struct StudioTimeline: View {
                 playing.toggle()
             } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .frame(width: 36, height: 44)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel(playing ? "Pause" : "Play")
             .disabled(!ready || editing)

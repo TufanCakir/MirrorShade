@@ -13,7 +13,91 @@ final class StudioBoneOverlay {
     private let rest: [SIMD3<Float>]
     private var markers: [ModelEntity] = []
     private var links: [ModelEntity] = []
-    private var selected = -1
+    private var styles: [Int] = []
+    private let palettes = [
+        [UIColor.black, .lightGray, .white],
+        [.black, .systemOrange, .systemYellow],
+        [.black, .systemGreen, .systemMint],
+    ].map { colors in
+        colors.map { tint in
+            var material = UnlitMaterial(color: tint)
+            // Render after the opaque backdrop and drawing, even when a bone
+            // lies inside the model and depth testing is intentionally off.
+            material.blending = .transparent(opacity: 0.999)
+            material.readsDepth = false
+            material.writesDepth = false
+            return material
+        }
+    }
+
+    private static func boneMesh() -> MeshResource {
+        let ring: [SIMD3<Float>] = [
+            [1, -0.28, 0], [0, -0.28, 1], [-1, -0.28, 0], [0, -0.28, -1],
+        ]
+        var vertices: [SIMD3<Float>] = []
+        var indices: [UInt32] = []
+        var faces: [UInt32] = []
+        // Inset each facet so the black edges stay attached as the bone rotates.
+        func facet(
+            _ a: SIMD3<Float>,
+            _ b: SIMD3<Float>,
+            _ c: SIMD3<Float>,
+            _ shade: UInt32
+        ) {
+            let center = (a + b + c) / 3
+            let base = UInt32(vertices.count)
+            vertices += [a, b, c]
+            vertices += [a, b, c].map { $0 + (center - $0) * 0.14 }
+            for i in UInt32(0)..<3 {
+                let x = base + i
+                let y = base + (i + 1) % 3
+                indices += [x, y, y + 3, x, y + 3, x + 3]
+                faces += [0, 0]
+            }
+            indices += [base + 3, base + 4, base + 5]
+            faces.append(shade)
+        }
+        for i in ring.indices {
+            let a = ring[i]
+            let b = ring[(i + 1) % 4]
+            let shade = UInt32(1 + i % 2)
+            facet(a, [0, 0.5, 0], b, shade)
+            facet(a, b, [0, -0.5, 0], 3 - shade)
+        }
+        var descriptor = MeshDescriptor()
+        descriptor.positions = MeshBuffers.Positions(vertices)
+        descriptor.primitives = .triangles(indices)
+        descriptor.materials = .perFace(faces)
+        return (try? MeshResource.generate(from: [descriptor]))
+            ?? .generateBox(size: 1)
+    }
+
+    func tPose(_ clip: StudioRig) -> StudioRig? {
+        let rig = clip.rig
+        guard clip.skeleton == .humanoid, rest.count == rig.joints.count else {
+            return nil
+        }
+        var result = clip
+        result.resetPose()
+        var tilt: [Int: SIMD2<Double>] = [:]
+        for role in [3, 4] {
+            guard
+                let i = rest.indices.first(where: {
+                    (clip.roles?[$0] ?? $0) == role
+                })
+            else { return nil }
+            let v = rest[i] - rest[rig.parent(i)]
+            guard simd_length(v) > 0.00001 else { return nil }
+            let sign: Float = role == 3 ? -1 : 1
+            result.offsets[i] =
+                Double(atan2(-sign * v.y, sign * v.x)) * 180 / .pi
+            tilt[i] = [
+                0, Double(atan2(sign * v.z, hypot(v.x, v.y))) * 180 / .pi,
+            ]
+        }
+        result.tilt = tilt
+        return result
+    }
 
     init(clip: StudioRig, bounds: BoundingBox, image: CGImage) {
         var size = bounds.extents
@@ -29,9 +113,10 @@ final class StudioBoneOverlay {
             center: clip.skeleton == .drawing ? .zero : bounds.center,
             size: size
         )
-        let radius = max(0.001, max(size.x, size.y) * 0.016)
+        let radius = max(0.001, max(size.x, size.y) * 0.012)
         let sphere = MeshResource.generateSphere(radius: radius)
-        let bar = MeshResource.generateBox(size: 1)
+        let bar = Self.boneMesh()
+        styles = Array(repeating: -1, count: rest.count)
         for _ in rest {
             let marker = ModelEntity(mesh: sphere)
             let link = ModelEntity(mesh: bar)
@@ -48,7 +133,8 @@ final class StudioBoneOverlay {
         clip: StudioRig,
         selection: Int,
         visible: Bool,
-        editing: Bool
+        editing: Bool,
+        playing: Bool
     ) {
         self.projection = projection
         let transforms = mesh.jointTransforms
@@ -76,29 +162,28 @@ final class StudioBoneOverlay {
                 end = points[i] + center
                 start = points[parent] + center
             }
+            let moving =
+                playing && simd_distance(markers[i].position, end) > 0.000001
             markers[i].position = end
             let length = simd_distance(start, end)
             links[i].isEnabled = length > 0.00001
             if length > 0.00001 {
                 links[i].position = (start + end) / 2
-                links[i].scale = [0.0015, length, 0.0015]
+                let radius = min(length * 0.14, max(size.x, size.y) * 0.032)
+                links[i].scale = [radius, length, radius]
                 links[i].orientation = simd_quatf(
                     from: [0, 1, 0],
                     to: (end - start) / length
                 )
             }
-            if selection != selected {
-                var material = UnlitMaterial(
-                    color: i == selection ? .yellow : .cyan
-                )
-                material.readsDepth = false
-                material.writesDepth = false
-                markers[i].model?.materials = [material]
-                links[i].model?.materials = [material]
+            let style = moving ? 2 : (i == selection ? 1 : 0)
+            if styles[i] != style {
+                styles[i] = style
+                markers[i].model?.materials = [palettes[style][2]]
+                links[i].model?.materials = palettes[style]
             }
         }
         matrices = world
-        selected = selection
     }
 
     func nearest(_ point: CGPoint) -> Int? {
@@ -146,32 +231,46 @@ final class StudioBoneOverlay {
         )
         let anchor = editing ? rest[index] : markers[parent].position
         let pivot = simd_inverse(transform) * SIMD4(anchor, 1)
-        func local(_ point: CGPoint) -> SIMD2<Float>? {
+        // Keep depth fixed in front view. From the side or above, expose depth
+        // and lock the axis facing the camera to avoid edge-on intersections.
+        let facing = root.orientation(relativeTo: nil).inverse.act(
+            SIMD3<Float>(0, 0, 1)
+        )
+        let fixedAxis =
+            editing ? (0..<3).max { abs(facing[$0]) < abs(facing[$1]) } ?? 2 : 2
+        func local(_ point: CGPoint) -> SIMD3<Float>? {
             guard let ray = content.ray(through: point, in: .local, to: .scene)
             else { return nil }
             let origin = inverse * SIMD4(ray.origin, 1)
             let direction = inverse * SIMD4(ray.direction, 0)
-            guard abs(direction.z) > 0.0001 else { return nil }
-            let p = origin + direction * ((pivot.z - origin.z) / direction.z)
-            return SIMD2(p.x - pivot.x, p.y - pivot.y)
+            guard abs(direction[fixedAxis]) > 0.0001 else { return nil }
+            let distance =
+                (pivot[fixedAxis] - origin[fixedAxis]) / direction[fixedAxis]
+            let p = origin + direction * distance - pivot
+            return SIMD3(p.x, p.y, p.z)
         }
         guard let a = local(from), let b = local(to) else { return clip }
         if editing {
-            let delta = (b - a) / SIMD2(size.x, size.y)
+            let delta = (b - a) / simd_max(size, SIMD3(repeating: 0.000001))
             func coordinate(_ v: CGFloat) -> CGFloat {
                 min(1.5, max(-0.5, snap ? (v * 100).rounded() / 100 : v))
             }
             let p = rig.joints[index]
             rig.joints[index] = CGPoint(
-                x: coordinate(p.x + CGFloat(delta.x)),
-                y: coordinate(p.y - CGFloat(delta.y))
+                x: fixedAxis == 0 ? p.x : coordinate(p.x + CGFloat(delta.x)),
+                y: fixedAxis == 1 ? p.y : coordinate(p.y - CGFloat(delta.y))
             )
+            if fixedAxis != 2 {
+                let depth = (clip.depths?[index] ?? 0) + delta.z
+                let value = snap ? (depth * 100).rounded() / 100 : depth
+                result.setDepth(index, min(0.5, max(-0.5, value)))
+            }
             result.edited = rig
         } else {
             let change =
                 index == 0
                 ? Float(to.x - from.x) * 0.01
-                : atan2(a.x * b.y - a.y * b.x, simd_dot(a, b))
+                : atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y)
             let degrees =
                 (clip.offsets[index] ?? 0) + Double(change) * 180 / .pi
             let wrapped = degrees - 360 * (degrees / 360).rounded()

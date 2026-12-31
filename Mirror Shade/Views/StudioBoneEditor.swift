@@ -32,6 +32,14 @@ struct StudioBoneEditor: View {
                     }.lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                Button {
+                    name = rig.boneName(bone) ?? ""
+                    naming = true
+                } label: {
+                    Image(systemName: "pencil").frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Rename bone")
                 if editing {
                     Button {
                         clip.addBone(parent: bone)
@@ -43,10 +51,6 @@ struct StudioBoneEditor: View {
                     .accessibilityLabel("Add bone")
                     .disabled(rig.joints.count >= 64)
                     Menu {
-                        Button("Rename", systemImage: "pencil") {
-                            name = rig.boneName(bone) ?? ""
-                            naming = true
-                        }
                         if bone > 0 {
                             Menu("Parent bone") {
                                 ForEach(0..<bone, id: \.self) { i in

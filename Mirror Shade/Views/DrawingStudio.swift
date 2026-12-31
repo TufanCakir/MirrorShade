@@ -11,6 +11,8 @@ struct StudioSession {
     var loop = true
     var wireframe = false
     var depth: Float = 12
+    var zoom: Float = 1
+    var pan = SIMD2<Float>.zero
     var angle = CGSize(width: -0.4, height: 0.2)
 }
 
@@ -42,6 +44,10 @@ struct DrawingStudio: View {
     @State private var snap = true
     @State private var projection = StudioProjection()
     @State private var picked: Int?
+    @State private var camera = PerspectiveCamera()
+    @State private var neutral = false
+    @State private var showGrid = true
+    @State private var grid = makeGrid()
     @State private var draft: StudioRig?
 
     var body: some View {
@@ -149,6 +155,7 @@ struct DrawingStudio: View {
                 if updating { continue }
                 if session.frame >= 24 {
                     if !session.loop {
+                        session.frame = 0
                         playing = false
                         return
                     }
@@ -175,12 +182,88 @@ struct DrawingStudio: View {
         }
     }
 
+    private static func makeGrid() -> Entity {
+        let grid = Entity()
+        let box = MeshResource.generateBox(size: 1)
+        let line = UnlitMaterial(color: .darkGray)
+        for i in -10...10 {
+            let offset = Float(i) * 0.025
+            for alongX in [true, false] {
+                let entity = ModelEntity(mesh: box, materials: [line])
+                let width: Float = i == 0 ? 0.0007 : 0.00035
+                entity.scale =
+                    alongX ? [0.5, width, width] : [width, width, 0.5]
+                entity.position = alongX ? [0, 0, offset] : [offset, 0, 0]
+                grid.addChild(entity)
+            }
+        }
+        return grid
+    }
+
+    private func resetView() {
+        session.angle = StudioSession().angle
+        session.zoom = 1
+        session.pan = .zero
+    }
+
+    private var viewportControls: some View {
+        HStack(spacing: 0) {
+            Button {
+                showGrid.toggle()
+            } label: {
+                Image(systemName: "grid").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Grid")
+            .accessibilityAddTraits(showGrid ? .isSelected : [])
+            .foregroundStyle(showGrid ? Color.accentColor : Color.secondary)
+            if session.timeline && session.rigged {
+                Button {
+                    playing = false
+                    session.frame = 0
+                    session.clip.resetPose()
+                    neutral = true
+                } label: {
+                    Image(systemName: "backward.end.fill").frame(
+                        width: 44,
+                        height: 44
+                    )
+                }
+                .accessibilityLabel("Reset pose")
+                if session.clip.skeleton == .humanoid {
+                    Button {
+                        guard let pose = overlay?.tPose(session.clip) else {
+                            return
+                        }
+                        playing = false
+                        session.frame = 0
+                        session.clip = pose
+                        neutral = true
+                        editing = false
+                        posing = true
+                        visible = true
+                        resetView()
+                        session.angle = .zero
+                    } label: {
+                        Text("T-pose")
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(updating || overlay?.tPose(session.clip) == nil)
+                }
+            }
+        }
+        .font(.subheadline.bold())
+        .background(.regularMaterial, in: Capsule())
+        .padding(8)
+    }
+
     private var preview: some View {
         ZStack {
             if let entity {
                 RealityView { content in
                     content.camera = .virtual
-                    let camera = PerspectiveCamera()
+                    camera.camera.fieldOfViewOrientation = .vertical
                     camera.look(
                         at: .zero,
                         from: [0, 0, 0.38],
@@ -194,14 +277,23 @@ struct DrawingStudio: View {
                     backdrop.position.z = -0.5
                     content.add(backdrop)
                     content.add(previewRoot)
+                    content.add(grid)
                 } update: { content in
                     projection.content = content
+                    camera.camera.fieldOfViewInDegrees =
+                        2 * atan(tan(Float.pi / 6) / session.zoom) * 180
+                        / Float.pi
+                    entity.position = [session.pan.x, session.pan.y, 0]
+                    grid.isEnabled = showGrid
                     entity.scale.z = session.depth / 12
                     if session.rigged,
                         let mesh = entity.findEntity(named: "Drawing")
                             as? ModelEntity
                     {
                         var pose = draft ?? session.clip
+                        if neutral && !playing && session.frame == 0 {
+                            pose.strength = 0
+                        }
                         if editing {
                             pose.strength = 0
                             pose.offsets = [:]
@@ -218,7 +310,8 @@ struct DrawingStudio: View {
                             clip: pose,
                             selection: bone,
                             visible: session.timeline && visible,
-                            editing: editing
+                            editing: editing,
+                            playing: playing
                         )
                     }
                     let yaw = Float(session.angle.width)
@@ -226,6 +319,14 @@ struct DrawingStudio: View {
                     entity.orientation =
                         simd_quatf(angle: pitch, axis: [1, 0, 0])
                         * simd_quatf(angle: yaw, axis: [0, 1, 0])
+                    grid.orientation = entity.orientation
+                    grid.position =
+                        entity.position
+                        + entity.orientation.act([0, -0.105, 0])
+                }
+                .onChange(of: playing) { if playing { neutral = false } }
+                .onChange(of: session.frame) {
+                    if session.frame != 0 { neutral = false }
                 }
                 .onChange(of: session.wireframe) { _, _ in
                     applyMaterials(entity)
@@ -240,6 +341,7 @@ struct DrawingStudio: View {
                                 playing = false
                                 bone = picked
                             }
+                            return picked != nil
                         },
                         move: { start, current, ended in
                             guard let picked, let overlay else { return }
@@ -262,9 +364,25 @@ struct DrawingStudio: View {
                         rotate: { delta in
                             session.angle.width += delta.width / 120
                             session.angle.height += delta.height / 120
+                        },
+                        translate: { delta, height in
+                            guard height > 0 else { return }
+                            let scale =
+                                0.76 * tan(Float.pi / 6)
+                                / (Float(height) * session.zoom)
+                            session.pan +=
+                                SIMD2(Float(delta.width), -Float(delta.height))
+                                * scale
+                        },
+                        zoom: { factor in
+                            session.zoom = min(
+                                6,
+                                max(0.5, session.zoom * Float(factor))
+                            )
                         }
                     )
                 }
+                .overlay(alignment: .topLeading) { viewportControls }
                 .onDisappear {
                     projection.content = nil
                     draft = nil
@@ -353,7 +471,7 @@ struct DrawingStudio: View {
                 session.wireframe.toggle()
             }
             toolbarButton("Reset view", "arrow.counterclockwise") {
-                session.angle = StudioSession().angle
+                resetView()
             }
             toolbarButton("RealityKit game (ZIP)", "archivebox") {
                 Task { await present(.kit) }
