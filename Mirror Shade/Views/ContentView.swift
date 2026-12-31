@@ -90,16 +90,38 @@ struct ContentView: View {
         .foregroundStyle(MirrorShadeTheme.text)
     }
 
-    @ViewBuilder
     private var drawingTools: some View {
+        GeometryReader { geometry in
+            if geometry.size.height < 440 && geometry.size.width >= 600 {
+                HStack(spacing: 4) {
+                    EditorCanvas(model: model)
+                    ScrollView {
+                        VStack(spacing: 4) {
+                            drawingOptions
+                            drawingDock
+                        }
+                    }
+                    .frame(width: min(420, geometry.size.width * 0.6))
+                }
+            } else {
+                VStack(spacing: 4) {
+                    drawingOptions
+                    EditorCanvas(model: model)
+                        .zIndex(-1)
+                    drawingDock
+                }
+            }
+        }
+    }
 
+    @ViewBuilder
+    private var drawingOptions: some View {
         SideToolbar(model: model)
-
         if model.showLayerStrip { LayerStrip(model: model) }
+    }
 
-        EditorCanvas(model: model)
-            .zIndex(-1)
-
+    @ViewBuilder
+    private var drawingDock: some View {
         if model.showTimeline {
             AnimationTagsBar(model: model)
             AnimationTimeline(model: model)

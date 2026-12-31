@@ -34,7 +34,7 @@ struct SideToolbar: View {
                 }
             } label: {
                 Image(systemName: symmetryIcon)
-                    .frame(width: 36, height: 34)
+                    .frame(width: 44, height: 44)
                     .studioTool(selected: model.mirrorMode)
             }
             .accessibilityLabel("Mirror")
@@ -45,12 +45,15 @@ struct SideToolbar: View {
                 isOn: $model.onionSkin
             )
 
-            Button("Playground", systemImage: "play.rectangle.fill") {
+            Button {
                 model.isPlaying = false
                 play = true
+            } label: {
+                Label("Playground", systemImage: "play.rectangle.fill")
+                    .labelStyle(.iconOnly)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
-            .labelStyle(.iconOnly)
-            .frame(width: 36, height: 36)
             .foregroundStyle(MirrorShadeTheme.highlight)
             .fullScreenCover(isPresented: $play) {
                 SpritePlayground(model: model)
@@ -94,15 +97,32 @@ struct SideToolbar: View {
     // MARK: - Canvas Side
 
     private var sidePicker: some View {
+        ViewThatFits(in: .horizontal) {
+            sideOptions
+                .pickerStyle(.segmented)
+                .fixedSize(horizontal: true, vertical: false)
+            Menu {
+                sideOptions
+            } label: {
+                HStack(spacing: 4) {
+                    Text(LocalizedStringKey(model.side.rawValue))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2)
+                }
+                .padding(.horizontal, 6)
+                .frame(minWidth: 44, minHeight: 44)
+                .studioTool(selected: false)
+            }
+        }
+    }
+
+    private var sideOptions: some View {
         Picker("Side", selection: $model.side) {
             ForEach(CanvasSide.allCases) { side in
                 Text(LocalizedStringKey(side.rawValue))
                     .tag(side)
             }
         }
-        .pickerStyle(.segmented)
-        .frame(maxWidth: compact ? 180 : 240)
-        .layoutPriority(1)
     }
 
     // MARK: - Layer Menu
@@ -148,7 +168,7 @@ struct SideToolbar: View {
                     : MirrorShadeTheme.highlight
             )
             .padding(.horizontal, 9)
-            .frame(minHeight: 34)
+            .frame(minWidth: 44, minHeight: 44)
             .background(
                 MirrorShadeTheme.accent.opacity(0.20),
                 in: RoundedRectangle(cornerRadius: 10)
@@ -200,7 +220,7 @@ struct SideToolbar: View {
             }
             .font(.system(size: 14, weight: .semibold))
             .padding(.horizontal, 9)
-            .frame(minWidth: 36, minHeight: 34)
+            .frame(minWidth: 44, minHeight: 44)
             .studioTool(selected: isOn.wrappedValue)
         }
         .accessibilityLabel(Text(title))
