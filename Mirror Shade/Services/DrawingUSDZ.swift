@@ -18,7 +18,8 @@ nonisolated enum DrawingUSDZ {
         _ image: CGImage,
         depth: Float,
         name: String,
-        settings: Settings
+        settings: Settings,
+        sourceFiles: Bool = false
     ) throws -> URL {
         let scale = min(
             1,
@@ -224,6 +225,12 @@ nonisolated enum DrawingUSDZ {
             at: folder,
             withIntermediateDirectories: true
         )
+        if sourceFiles {
+            let source = folder.appending(path: "drawing.usda")
+            try png.write(to: folder.appending(path: "ink.png"))
+            try Data(scene.utf8).write(to: source)
+            return source
+        }
         let url = folder.appending(path: "\(name).usdz")
         try package([("drawing.usda", Data(scene.utf8)), ("ink.png", png)])
             .write(to: url, options: .atomic)
@@ -231,7 +238,7 @@ nonisolated enum DrawingUSDZ {
     }
 
     // USDZ requires uncompressed ZIP entries with 64-byte aligned payloads.
-    private static func package(_ files: [(String, Data)]) -> Data {
+    static func package(_ files: [(String, Data)]) -> Data {
         var archive = Data()
         var directory = Data()
         func words(_ values: Int...) -> Data {

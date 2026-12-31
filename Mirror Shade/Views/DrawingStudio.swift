@@ -1,3 +1,4 @@
+import QuickLook
 import RealityKit
 import SwiftUI
 
@@ -19,6 +20,8 @@ struct DrawingStudio: View {
     @State private var entity: Entity?
     @State private var image: CGImage?
     @State private var failure: LocalizedStringKey?
+    @State private var previewURL: URL?
+    @State private var photoURL: URL?
     @State private var shareURL: URL?
     @State private var exporting = false
     @GestureState private var drag = CGSize.zero
@@ -44,6 +47,29 @@ struct DrawingStudio: View {
             )
         ) {
             if let shareURL { ActivityView(items: [shareURL]) }
+        }
+        .quickLookPreview($previewURL)
+        .onChange(of: previewURL) { previous, current in
+            if current == nil, let previous {
+                try? FileManager.default.removeItem(
+                    at: previous.deletingLastPathComponent()
+                )
+            }
+        }
+        .onChange(of: photoURL) { previous, current in
+            if current == nil, let previous {
+                try? FileManager.default.removeItem(
+                    at: previous.deletingLastPathComponent()
+                )
+            }
+        }
+        .fullScreenCover(
+            isPresented: Binding(
+                get: { photoURL != nil },
+                set: { if !$0 { photoURL = nil } }
+            )
+        ) {
+            if let photoURL { StudioPhoto(url: photoURL, angle: session.angle) }
         }
         .task(id: session.settings) {
             await prepare()
@@ -162,9 +188,37 @@ struct DrawingStudio: View {
             toolbarButton("Reset view", "arrow.counterclockwise") {
                 session.angle = StudioSession().angle
             }
-            toolbarButton("Export USDZ", "square.and.arrow.up", active: true) {
-                Task { await export() }
+            Menu {
+                Button("Quick Look", systemImage: "eye") {
+                    Task { await present(.preview) }
+                }
+                Button("Photo Studio", systemImage: "camera") {
+                    Task { await present(.photo) }
+                }
+                Section("Apple Formats") {
+                    ForEach(StudioExport.allCases.prefix(5), id: \.self) {
+                        format in
+                        exportButton(format)
+                    }
+                }
+                Section("General Formats") {
+                    ForEach(StudioExport.allCases.dropFirst(5), id: \.self) {
+                        format in
+                        exportButton(format)
+                    }
+                }
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .foregroundStyle(MirrorShadeTheme.highlight)
+                    .frame(width: 36, height: 34)
+                    .background(
+                        MirrorShadeTheme.accent.opacity(0.25),
+                        in: .rect(cornerRadius: 10)
+                    )
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel("Preview and export")
             .disabled(updating || entity == nil)
             .overlay { if exporting { ProgressView() } }
         }
@@ -259,18 +313,22 @@ struct DrawingStudio: View {
         }
     }
 
-    private func makeFile(millimeters: Float) async throws -> URL {
+    private func makeFile(millimeters: Float, format: StudioExport = .usdz)
+        async throws -> URL
+    {
         guard let image else { throw DrawingUSDZ.Failure.rendering }
         let name = String(model.safeProjectName.prefix(50))
         let meters = millimeters / 1000
         let options = session.settings
         let work = Task.detached(priority: .userInitiated) {
-            try DrawingUSDZ.make(
+            let source = try DrawingUSDZ.make(
                 image,
                 depth: meters,
                 name: name,
-                settings: options
+                settings: options,
+                sourceFiles: format.usesSourceFiles
             )
+            return try await format.convert(source, name: name)
         }
         return try await withTaskCancellationHandler {
             try await work.value
@@ -279,12 +337,42 @@ struct DrawingStudio: View {
         }
     }
 
-    private func export() async {
+    @ViewBuilder
+    private func exportButton(_ format: StudioExport) -> some View {
+        if format.supported {
+            Button {
+                Task { await present(.file(format)) }
+            } label: {
+                Text(
+                    verbatim: format.rawValue.uppercased()
+                        + (format.bundled ? "  ·  ZIP" : "")
+                )
+            }
+        }
+    }
+
+    private enum Destination {
+        case preview, photo
+        case file(StudioExport)
+    }
+
+    private func present(_ destination: Destination) async {
+        guard !exporting else { return }
         exporting = true
         failure = nil
         defer { exporting = false }
         do {
-            shareURL = try await makeFile(millimeters: session.depth)
+            switch destination {
+            case .preview:
+                previewURL = try await makeFile(millimeters: session.depth)
+            case .photo:
+                photoURL = try await makeFile(millimeters: session.depth)
+            case .file(let format):
+                shareURL = try await makeFile(
+                    millimeters: session.depth,
+                    format: format
+                )
+            }
         } catch {
             failure = "Could not export the 3D model."
         }
