@@ -6,6 +6,7 @@ nonisolated enum DrawingUSDZ {
     enum Failure: Error { case empty, rendering }
 
     struct Settings: Equatable, Sendable {
+        var clip: StudioRig?
         var inflate = false
         var strength: Float = 0.9
         var bevel: Float = 0.2
@@ -174,17 +175,33 @@ nonisolated enum DrawingUSDZ {
                 "normal3f[] normals = [\(values.joined(separator: ","))] (interpolation = \"vertex\")"
         }
         try Task.checkCancellation()
+        let skeleton = try settings.clip.map {
+            try StudioSkeleton(
+                $0,
+                positions: positions,
+                width: w,
+                height: h,
+                unit: unit
+            )
+        }
+        let timing =
+            settings.clip.map {
+                "startTimeCode = 0\nendTimeCode = 24\ntimeCodesPerSecond = \(24 * $0.speed)"
+            } ?? ""
         let scene = """
             #usda 1.0
             (
                 defaultPrim = "Drawing"
                 metersPerUnit = 1
                 upAxis = "Y"
+            \(timing)
             )
-            def Xform "Drawing" {
+            def \(skeleton == nil ? "Xform" : "SkelRoot") "Drawing" {
+                \(skeleton?.definition ?? "")
                 def Mesh "Shape" (
-                    prepend apiSchemas = ["MaterialBindingAPI"]
+                    prepend apiSchemas = ["MaterialBindingAPI"\(skeleton == nil ? "" : ", \"SkelBindingAPI\"")]
                 ) {
+                    \(skeleton?.binding ?? "")
                     point3f[] points = [\(points.joined(separator: ","))]
                     \(shading)
                     int[] faceVertexCounts = [\(Array(repeating: "4", count: indices.count / 4).joined(separator: ","))]
@@ -199,6 +216,7 @@ nonisolated enum DrawingUSDZ {
                     token outputs:surface.connect = </Drawing/Ink/Surface.outputs:surface>
                     def Shader "Surface" {
                         uniform token info:id = "UsdPreviewSurface"
+                        float inputs:metallic = \(settings.clip?.skin == .metal ? 0.9 : 0.0)
                         float inputs:roughness = \(settings.roughness)
                         color3f inputs:diffuseColor.connect = </Drawing/Ink/Image.outputs:rgb>
                         token outputs:surface
@@ -217,7 +235,36 @@ nonisolated enum DrawingUSDZ {
                 }
             }
             """
-        guard let png = UIImage(cgImage: image).pngData() else {
+        // Bake the tint into the texture for viewers that ignore USD shader scaling.
+        var texture = UIImage(cgImage: image)
+        if let skin = settings.clip?.skin, skin == .crimson || skin == .shadow {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let rect = CGRect(origin: .zero, size: texture.size)
+            let original = texture
+            texture = UIGraphicsImageRenderer(size: rect.size, format: format)
+                .image { context in
+                    original.draw(in: rect)
+                    let tint =
+                        skin == .crimson
+                        ? UIColor(
+                            red: 0.9,
+                            green: 0.04,
+                            blue: 0.14,
+                            alpha: 0.62
+                        )
+                        : UIColor(
+                            red: 0.08,
+                            green: 0.04,
+                            blue: 0.18,
+                            alpha: 0.8
+                        )
+                    tint.setFill()
+                    context.cgContext.setBlendMode(.sourceAtop)
+                    context.cgContext.fill(rect)
+                }
+        }
+        guard let png = texture.pngData() else {
             throw Failure.rendering
         }
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)

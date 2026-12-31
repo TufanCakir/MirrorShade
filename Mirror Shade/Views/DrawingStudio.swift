@@ -4,6 +4,11 @@ import SwiftUI
 
 struct StudioSession {
     var settings = DrawingUSDZ.Settings()
+    var clip = StudioRig()
+    var rigged = false
+    var timeline = false
+    var frame = 0
+    var loop = true
     var wireframe = false
     var depth: Float = 12
     var angle = CGSize(width: -0.4, height: 0.2)
@@ -14,6 +19,8 @@ struct DrawingStudio: View {
     let model: EditorViewModel
     @Binding var session: StudioSession
     @State private var selectedTool: StudioTool?
+    @State private var rootRestY: Float = 0
+    @State private var playing = false
     @State private var updating = true
 
     @State private var materials: [Entity.ID: [any RealityKit.Material]] = [:]
@@ -31,8 +38,38 @@ struct DrawingStudio: View {
             studioToolbar
             preview
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-            StudioDock(session: $session, selection: $selectedTool)
-                .disabled(exporting)
+            HStack(spacing: 4) {
+                Button {
+                    if !session.rigged { activateRig() }
+                    session.timeline.toggle()
+                } label: {
+                    Image(
+                        systemName: session.timeline
+                            ? "slider.horizontal.3" : "figure.stand"
+                    )
+                    .frame(width: 44, height: 44)
+                    .background(
+                        MirrorShadeTheme.button,
+                        in: .rect(cornerRadius: 10)
+                    )
+                }
+                .accessibilityLabel(
+                    session.timeline ? "Shape" : "Rig and animate"
+                )
+                if session.timeline {
+                    StudioTimeline(
+                        clip: $session.clip,
+                        frame: $session.frame,
+                        playing: $playing,
+                        loop: $session.loop,
+                        source: sourceRig,
+                        ready: entity != nil && !updating
+                    )
+                } else {
+                    StudioDock(session: $session, selection: $selectedTool)
+                }
+            }
+            .disabled(exporting)
         }
         .tint(MirrorShadeTheme.highlight)
         .onChange(of: session.settings.inflate) {
@@ -69,9 +106,46 @@ struct DrawingStudio: View {
                 set: { if !$0 { photoURL = nil } }
             )
         ) {
-            if let photoURL { StudioPhoto(url: photoURL, angle: session.angle) }
+            if let photoURL {
+                StudioPhoto(
+                    url: photoURL,
+                    angle: session.angle,
+                    clip: session.rigged ? session.clip : nil,
+                    frame: session.frame
+                )
+            }
         }
-        .task(id: session.settings) {
+        .task(id: playing) {
+            while playing && !Task.isCancelled {
+                let delay = 1 / (24 * session.clip.speed)
+                do { try await Task.sleep(for: .seconds(delay)) } catch {
+                    return
+                }
+                if updating { continue }
+                if session.frame >= 24 {
+                    if !session.loop {
+                        playing = false
+                        return
+                    }
+                    session.frame = 0
+                } else {
+                    session.frame += 1
+                }
+            }
+        }
+        .onAppear {
+            if session.rigged && session.clip.skeleton == .drawing
+                && session.clip.source != sourceRig
+            {
+                if let sourceRig {
+                    session.clip.source = sourceRig
+                    session.clip.offsets = [:]
+                } else {
+                    session.clip = StudioRig()
+                }
+            }
+        }
+        .task(id: previewSettings) {
             await prepare()
         }
     }
@@ -97,6 +171,16 @@ struct DrawingStudio: View {
                     content.add(entity)
                 } update: { _ in
                     entity.scale.z = session.depth / 12
+                    if session.rigged,
+                        let mesh = entity.findEntity(named: "Drawing")
+                            as? ModelEntity
+                    {
+                        session.clip.apply(
+                            to: mesh,
+                            frame: session.frame,
+                            restY: rootRestY
+                        )
+                    }
                     let yaw = Float(session.angle.width + drag.width / 120)
                     let pitch = Float(session.angle.height + drag.height / 120)
                     entity.orientation =
@@ -137,6 +221,17 @@ struct DrawingStudio: View {
                     Label("Inflate", systemImage: "circle.hexagongrid").tag(
                         true
                     )
+                }
+                Button("Rig and animate", systemImage: "figure.stand") {
+                    if !session.rigged { activateRig() }
+                    session.timeline = true
+                }
+                if session.rigged {
+                    Button("Disable rig", systemImage: "stop.circle") {
+                        playing = false
+                        session.rigged = false
+                        session.timeline = false
+                    }
                 }
             } label: {
                 HStack(spacing: 5) {
@@ -266,6 +361,40 @@ struct DrawingStudio: View {
         for child in node.children { applyMaterials(child) }
     }
 
+    private var sourceRig: SpriteRig? {
+        guard model.frames.indices.contains(model.currentFrameIndex),
+            let rig = model.frames[model.currentFrameIndex].skeleton,
+            (2...64).contains(rig.joints.count),
+            rig.boundSide == nil || rig.boundSide == model.side
+        else { return nil }
+        return rig
+    }
+
+    private func activateRig() {
+        if let sourceRig {
+            session.clip = StudioRig(
+                skeleton: .drawing,
+                motion: .original,
+                source: sourceRig
+            )
+        }
+        session.frame = 0
+        session.rigged = true
+    }
+
+    // Pose changes update RealityKit directly. Rebuild only for mesh or material changes.
+    private var previewSettings: DrawingUSDZ.Settings {
+        var settings = session.settings
+        if session.rigged {
+            settings.clip = StudioRig(
+                skeleton: session.clip.skeleton,
+                skin: session.clip.skin,
+                source: session.clip.source
+            )
+        }
+        return settings
+    }
+
     private func prepare() async {
         updating = true
         defer { if !Task.isCancelled { updating = false } }
@@ -282,7 +411,7 @@ struct DrawingStudio: View {
             ).cgImage
         do {
             if entity != nil { try await Task.sleep(for: .milliseconds(300)) }
-            let url = try await makeFile(millimeters: 12)
+            let url = try await makeFile(millimeters: 12, previewOnly: true)
             defer {
                 try? FileManager.default.removeItem(
                     at: url.deletingLastPathComponent()
@@ -300,6 +429,8 @@ struct DrawingStudio: View {
             try Task.checkCancellation()
             materials.removeAll()
             if session.wireframe { applyMaterials(root) }
+            let mesh = drawing.findEntity(named: "Drawing") as? ModelEntity
+            rootRestY = mesh?.jointTransforms.first?.translation.y ?? 0
             entity = root
         } catch DrawingUSDZ.Failure.empty {
             guard !Task.isCancelled else { return }
@@ -313,13 +444,19 @@ struct DrawingStudio: View {
         }
     }
 
-    private func makeFile(millimeters: Float, format: StudioExport = .usdz)
+    private func makeFile(
+        millimeters: Float,
+        format: StudioExport = .usdz,
+        previewOnly: Bool = false
+    )
         async throws -> URL
     {
         guard let image else { throw DrawingUSDZ.Failure.rendering }
         let name = String(model.safeProjectName.prefix(50))
         let meters = millimeters / 1000
-        let options = session.settings
+        var settings = previewSettings
+        if session.rigged && !previewOnly { settings.clip = session.clip }
+        let options = settings
         let work = Task.detached(priority: .userInitiated) {
             let source = try DrawingUSDZ.make(
                 image,
@@ -366,6 +503,7 @@ struct DrawingStudio: View {
             case .preview:
                 previewURL = try await makeFile(millimeters: session.depth)
             case .photo:
+                playing = false
                 photoURL = try await makeFile(millimeters: session.depth)
             case .file(let format):
                 shareURL = try await makeFile(

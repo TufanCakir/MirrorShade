@@ -5,6 +5,8 @@ import SwiftUI
 struct StudioPhoto: View {
     let url: URL
     @State var angle: CGSize
+    var clip: StudioRig?
+    var frame = 0
     @Environment(\.dismiss) private var dismiss
     @State private var stage = PhotoStage()
     @State private var background = Color(red: 0.18, green: 0.12, blue: 0.32)
@@ -86,7 +88,7 @@ struct StudioPhoto: View {
         .preferredColorScheme(.dark)
         .task {
             do {
-                try await stage.load(url)
+                try await stage.load(url, clip: clip, frame: frame)
                 ready = true
             } catch {
                 if !Task.isCancelled { failed = true }
@@ -125,8 +127,13 @@ private final class PhotoStage {
     let light = DirectionalLight()
 
     @available(iOS 18.0, *)
-    func load(_ url: URL) async throws {
+    func load(_ url: URL, clip: StudioRig?, frame: Int) async throws {
         let model = try await Entity(contentsOf: url)
+        if let clip,
+            let mesh = model.findEntity(named: "Drawing") as? ModelEntity
+        {
+            clip.apply(to: mesh, frame: frame)
+        }
         let bounds = model.visualBounds(relativeTo: nil)
         let size = max(
             bounds.extents.x,
