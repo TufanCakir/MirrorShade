@@ -5,13 +5,26 @@ import zlib
 nonisolated enum DrawingUSDZ {
     enum Failure: Error { case empty, rendering }
 
+    struct Settings: Equatable, Sendable {
+        var inflate = false
+        var strength: Float = 0.9
+        var bevel: Float = 0.2
+        var smoothness: Float = 0.6
+        var roughness: Float = 0.5
+        var resolution = 256
+    }
+
     static func make(
         _ image: CGImage,
         depth: Float,
         name: String,
-        inflate: Bool = false
+        settings: Settings
     ) throws -> URL {
-        let scale = min(1, 256 / Double(max(image.width, image.height)))
+        let scale = min(
+            1,
+            Double(min(256, settings.resolution))
+                / Double(max(image.width, image.height))
+        )
         let w = max(1, Int(Double(image.width) * scale))
         let h = max(1, Int(Double(image.height) * scale))
         guard
@@ -70,21 +83,42 @@ nonisolated enum DrawingUSDZ {
         guard !faces.isEmpty else { throw Failure.empty }
         let active = used.indices.filter { used[$0] }
         let interior = active.filter { links[$0].isEmpty }
-        var pressure = [Float](repeating: 0, count: count)
-        if inflate {
-            // Relax a Poisson surface with the silhouette pinned to zero.
-            // Square-root height gives a rounded profile near the rim.
-            for _ in 0..<100 {
+        // Two chamfer passes measure distance to the nearest rim, including holes.
+        // Interior vertices always have a complete one-ring neighborhood.
+        var distance = [Float](repeating: 0, count: count)
+        let strength = settings.inflate ? settings.strength : 0
+        if strength > 0 || settings.bevel > 0 {
+            for i in interior {
+                let axial = min(distance[i - 1], distance[i - stride]) + 1
+                let diagonal =
+                    min(distance[i - stride - 1], distance[i - stride + 1])
+                    + 1.414214
+                distance[i] = min(axial, diagonal)
+            }
+            for i in interior.reversed() {
+                let axial = min(distance[i + 1], distance[i + stride]) + 1
+                let diagonal =
+                    min(distance[i + stride - 1], distance[i + stride + 1])
+                    + 1.414214
+                distance[i] = min(distance[i], axial, diagonal)
+            }
+            // Symmetric filtering softens ridges without moving the boundary.
+            var buffer = distance
+            for _ in 0..<Int(settings.smoothness * 20) {
                 try Task.checkCancellation()
                 for i in interior {
-                    let horizontal = pressure[i - 1] + pressure[i + 1]
-                    let vertical = pressure[i - stride] + pressure[i + stride]
-                    let target = (horizontal + vertical + 1) * 0.25
-                    pressure[i] += 1.85 * (target - pressure[i])
+                    let horizontal = distance[i - 1] + distance[i + 1]
+                    let vertical = distance[i - stride] + distance[i + stride]
+                    buffer[i] = (horizontal + vertical + 4 * distance[i]) / 8
                 }
+                swap(&distance, &buffer)
             }
         }
-        let peak = pressure.max() ?? 0
+        let peak = distance.max() ?? 0
+        let radius = min(peak, settings.bevel * Float(max(w, h)) * 0.055)
+        func rounded(_ t: Float) -> Float {
+            sqrt(max(0, t * (2 - t)))
+        }
         let unit = 0.2 / Float(max(w, h))
         func location(_ i: Int) -> SIMD2<Float> {
             SIMD2(Float(i % stride), Float(i / stride))
@@ -98,12 +132,14 @@ nonisolated enum DrawingUSDZ {
             if links[i].count == 2 {
                 let midpoint =
                     (location(links[i][0]) + location(links[i][1])) / 2
-                p += (midpoint - p) * 0.5
+                p += (midpoint - p) * (0.8 * settings.smoothness)
             }
             let px = (p.x - Float(w) / 2) * unit
             let py = (Float(h) / 2 - p.y) * unit
-            let profile =
-                peak > 0 ? 0.08 + 0.92 * sqrt(max(0, pressure[i]) / peak) : 1
+            let dome = peak > 0 ? rounded(distance[i] / peak) : 1
+            let rim = radius > 0 ? rounded(min(1, distance[i] / radius)) : 1
+            let bevel = 1 - settings.bevel * 0.75 * (1 - rim)
+            let profile = bevel * (1 - 0.95 * strength * (1 - dome))
             let z = depth * profile / 2
             mapping[i] = positions.count
             positions.append([px, py, z])
@@ -116,7 +152,7 @@ nonisolated enum DrawingUSDZ {
         func tuple(_ v: SIMD3<Float>) -> String { "(\(v.x),\(v.y),\(v.z))" }
         let points = positions.map(tuple)
         var shading = ""
-        if inflate {
+        if peak > 0 {
             var normals = [SIMD3<Float>](
                 repeating: .zero,
                 count: positions.count
@@ -162,6 +198,7 @@ nonisolated enum DrawingUSDZ {
                     token outputs:surface.connect = </Drawing/Ink/Surface.outputs:surface>
                     def Shader "Surface" {
                         uniform token info:id = "UsdPreviewSurface"
+                        float inputs:roughness = \(settings.roughness)
                         color3f inputs:diffuseColor.connect = </Drawing/Ink/Image.outputs:rgb>
                         token outputs:surface
                     }

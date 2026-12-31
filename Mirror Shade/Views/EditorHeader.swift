@@ -3,7 +3,7 @@ import SwiftUI
 struct EditorHeader: View {
 
     let model: EditorViewModel
-    @State private var showStudio = false
+    @Binding var showStudio: Bool
 
     private var hasSaved: Bool {
         model.lastSavedAt != nil
@@ -34,9 +34,33 @@ struct EditorHeader: View {
 
             Spacer(minLength: 2)
 
-            historyControls
-            projectControls
-            exportMenu
+            if !showStudio {
+                historyControls
+                projectControls
+                exportMenu
+            }
+            if #available(iOS 18.0, *) {
+                Button {
+                    if !showStudio && model.isPlaying {
+                        model.isPlaying = false
+                    }
+                    showStudio.toggle()
+                } label: {
+                    Text(showStudio ? "2D" : "3D")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(MirrorShadeTheme.highlight)
+                        .frame(width: 36, height: 34)
+                        .background(
+                            MirrorShadeTheme.accent.opacity(0.25),
+                            in: RoundedRectangle(cornerRadius: 10)
+                        )
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(
+                    showStudio ? "Back to drawing" : "3D Studio"
+                )
+            }
         }
         .buttonStyle(.plain)
         .foregroundStyle(MirrorShadeTheme.text)
@@ -130,11 +154,6 @@ struct EditorHeader: View {
 
     private var exportMenu: some View {
         Menu {
-            if #available(iOS 18.0, *) {
-                Button("Convert to 3D", systemImage: "cube") {
-                    showStudio = true
-                }
-            }
             imageExports
             animationExports
             Button("SpriteKit atlas (ZIP)", systemImage: "square.stack.3d.up") {
@@ -158,9 +177,7 @@ struct EditorHeader: View {
         }
         .accessibilityLabel("Export")
         .help("Export")
-        .sheet(isPresented: $showStudio) {
-            if #available(iOS 18.0, *) { DrawingStudio(model: model) }
-        }
+
     }
 
     @ViewBuilder

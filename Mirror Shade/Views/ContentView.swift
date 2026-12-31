@@ -3,6 +3,8 @@ import SwiftUI
 
 struct ContentView: View {
 
+    @State private var showStudio = false
+    @State private var studio = StudioSession()
     @State private var model = EditorViewModel()
 
     @Environment(\.modelContext) private var context
@@ -60,26 +62,39 @@ struct ContentView: View {
 
     private var editor: some View {
         VStack(spacing: 4) {
-            EditorHeader(model: model)
+            EditorHeader(model: model, showStudio: $showStudio)
 
-            SideToolbar(model: model)
-
-            if model.showLayerStrip { LayerStrip(model: model) }
-
-            EditorCanvas(model: model)
-                .zIndex(-1)
-
-            if model.showTimeline {
-                AnimationTagsBar(model: model)
-                AnimationTimeline(model: model)
+            if #available(iOS 18.0, *), showStudio {
+                DrawingStudio(model: model, session: $studio)
+            } else {
+                drawingTools
             }
-
-            ToolDock(model: model)
+        }
+        .onChange(of: model.currentProjectID) {
+            studio = StudioSession()
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
         .background(MirrorShadeTheme.background.ignoresSafeArea())
         .foregroundStyle(MirrorShadeTheme.text)
+    }
+
+    @ViewBuilder
+    private var drawingTools: some View {
+
+        SideToolbar(model: model)
+
+        if model.showLayerStrip { LayerStrip(model: model) }
+
+        EditorCanvas(model: model)
+            .zIndex(-1)
+
+        if model.showTimeline {
+            AnimationTagsBar(model: model)
+            AnimationTimeline(model: model)
+        }
+
+        ToolDock(model: model)
     }
 
     // MARK: - Alerts
