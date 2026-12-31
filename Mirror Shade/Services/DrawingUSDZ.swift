@@ -112,6 +112,7 @@ nonisolated enum DrawingUSDZ {
 
     static func make(
         _ image: CGImage,
+        reverseImage: CGImage? = nil,
         depth: Float,
         name: String,
         settings: Settings,
@@ -242,9 +243,10 @@ nonisolated enum DrawingUSDZ {
             mapping[i] = positions.count
             positions.append([px, py, z])
             positions.append([px, py, -z])
-            let coord = "(\(p.x / Float(w)),\(1 - p.y / Float(h)))"
-            uv.append(coord)
-            uv.append(coord)
+            let u = p.x / Float(w) * 0.5
+            let v = 1 - p.y / Float(h)
+            uv.append("(\(u),\(v))")
+            uv.append("(\(0.5 + u),\(v))")
         }
         // Replay in the physical dimensions used when the stroke was made.
         // Front and back retain separate vertices. A rim stroke moves the edge.
@@ -353,6 +355,14 @@ nonisolated enum DrawingUSDZ {
         }
         let indices = faces.map { mapping[$0 / 2] + $0 % 2 }
         capture?(Surface(vertices: positions, indices: indices))
+        // Keep rim quads on the front edge so they never sample across the atlas.
+        var uvIndices = indices
+        for i in Swift.stride(from: 0, to: indices.count, by: 4) {
+            let face = i..<(i + 4)
+            if indices[face].contains(where: { $0.isMultiple(of: 2) }) {
+                for j in face { uvIndices[j] &= ~1 }
+            }
+        }
         func tuple(_ v: SIMD3<Float>) -> String { "(\(v.x),\(v.y),\(v.z))" }
         let points = positions.map(tuple)
         var shading = ""
@@ -409,8 +419,9 @@ nonisolated enum DrawingUSDZ {
                     int[] faceVertexCounts = [\(Array(repeating: "4", count: indices.count / 4).joined(separator: ","))]
                     int[] faceVertexIndices = [\(indices.map(String.init).joined(separator: ","))]
                     texCoord2f[] primvars:st = [\(uv.joined(separator: ","))] (
-                        interpolation = "vertex"
+                        interpolation = "faceVarying"
                     )
+                    int[] primvars:st:indices = [\(uvIndices.map(String.init).joined(separator: ","))]
                     uniform token subdivisionScheme = "none"
                     rel material:binding = </Drawing/Ink>
                 }
@@ -438,7 +449,45 @@ nonisolated enum DrawingUSDZ {
             }
             """
         // Bake the tint into the texture for viewers that ignore USD shader scaling.
-        var texture = UIImage(cgImage: image)
+        // Use the most common opaque color beneath any hand-drawn reverse details.
+        var counts = [Int: Int]()
+        var bestCount = 0
+        var baseColor = UIColor.gray
+        for i in Swift.stride(from: 0, to: w * h * 4, by: 4) {
+            let opacity = CGFloat(alpha[i + 3])
+            guard opacity >= 32 else { continue }
+            let key =
+                Int(alpha[i] >> 3) << 10 | Int(alpha[i + 1] >> 3) << 5
+                | Int(alpha[i + 2] >> 3)
+            counts[key, default: 0] += 1
+            if let count = counts[key], count > bestCount {
+                bestCount = count
+                baseColor = UIColor(
+                    red: CGFloat(alpha[i]) / opacity,
+                    green: CGFloat(alpha[i + 1]) / opacity,
+                    blue: CGFloat(alpha[i + 2]) / opacity,
+                    alpha: 1
+                )
+            }
+        }
+        let front = UIImage(cgImage: image)
+        let backRect = CGRect(
+            origin: CGPoint(x: front.size.width, y: 0),
+            size: front.size
+        )
+        let atlasFormat = UIGraphicsImageRendererFormat()
+        atlasFormat.scale = 1
+        var texture = UIGraphicsImageRenderer(
+            size: CGSize(width: backRect.maxX, height: backRect.height),
+            format: atlasFormat
+        ).image { context in
+            front.draw(at: .zero)
+            context.cgContext.setFillColor(baseColor.cgColor)
+            context.cgContext.fill(backRect)
+            if let reverseImage {
+                UIImage(cgImage: reverseImage).draw(in: backRect)
+            }
+        }
         if let skin = settings.clip?.skin,
             skin == .crimson || skin == .shadow || skin == .custom
         {

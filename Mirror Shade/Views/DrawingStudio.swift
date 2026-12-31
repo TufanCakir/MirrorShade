@@ -60,6 +60,7 @@ struct DrawingStudio: View {
     @State private var entity: Entity?
     @State private var previewRoot = Entity()
     @State private var image: CGImage?
+    @State private var reverseImage: CGImage?
     @State private var failure: LocalizedStringKey?
     @State private var previewURL: URL?
     @State private var photoURL: URL?
@@ -946,6 +947,19 @@ struct DrawingStudio: View {
         updating = true
         defer { if !Task.isCancelled { updating = false } }
         failure = nil
+        if image == nil,
+            model.strokes.contains(where: { $0.side == model.side.other })
+        {
+            reverseImage =
+                DrawingRenderer.image(
+                    strokes: model.strokes,
+                    side: model.side.other,
+                    canvasWidth: model.canvasWidth,
+                    canvasHeight: model.canvasHeight,
+                    whiteBackground: false,
+                    visibleLayers: model.visibleLayers
+                ).cgImage
+        }
         image =
             image
             ?? DrawingRenderer.image(
@@ -1031,10 +1045,11 @@ struct DrawingStudio: View {
         var settings = previewSettings
         if session.rigged && !previewOnly { settings.clip = session.clip }
         let options = settings
-        let work = Task.detached(priority: .userInitiated) {
+        let work = Task.detached(priority: .userInitiated) { [reverseImage] in
             var geometry: DrawingUSDZ.Surface?
             let source = try DrawingUSDZ.make(
                 image,
+                reverseImage: reverseImage,
                 depth: meters,
                 name: name,
                 settings: options,
