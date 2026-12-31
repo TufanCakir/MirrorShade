@@ -1,11 +1,16 @@
 import UIKit
+import simd
 import zlib
 
 nonisolated enum DrawingUSDZ {
     enum Failure: Error { case empty, rendering }
 
-    static func make(_ image: CGImage, depth: Float, name: String) throws -> URL
-    {
+    static func make(
+        _ image: CGImage,
+        depth: Float,
+        name: String,
+        inflate: Bool = false
+    ) throws -> URL {
         let scale = min(1, 256 / Double(max(image.width, image.height)))
         let w = max(1, Int(Double(image.width) * scale))
         let h = max(1, Int(Double(image.height) * scale))
@@ -29,62 +34,109 @@ nonisolated enum DrawingUSDZ {
                 && alpha[4 * (y * w + x) + 3] >= 32
         }
 
-        // Merge adjacent pixels into strips. Only exposed edges need side walls.
-        var points = [String]()
-        var uv = [String]()
-        let unit = 0.2 / Float(max(w, h))
-        func vertex(_ x: Int, _ y: Int, _ z: Float) {
-            let px = (Float(x) - Float(w) / 2) * unit
-            let py = (Float(h) / 2 - Float(y)) * unit
-            points.append("(\(px),\(py),\(z))")
-            uv.append("(\(Float(x) / Float(w)),\(1 - Float(y) / Float(h)))")
-        }
-        let z = depth / 2
-        func wall(_ a: Int, _ b: Int, _ c: Int, _ d: Int) {
-            vertex(a, b, z)
-            vertex(a, b, -z)
-            vertex(c, d, -z)
-            vertex(c, d, z)
+        // Each grid corner has a front and back vertex. Track contour edges
+        // separately so inner holes and disconnected shapes keep their outlines.
+        let stride = w + 1
+        let count = stride * (h + 1)
+        var links = [[Int]](repeating: [], count: count)
+        var used = [Bool](repeating: false, count: count)
+        var faces = [Int]()
+        func wall(_ a: Int, _ b: Int) {
+            links[a].append(b)
+            links[b].append(a)
+            faces.append(contentsOf: [2 * a, 2 * a + 1, 2 * b + 1, 2 * b])
         }
         for y in 0..<h {
             try Task.checkCancellation()
-            var x = 0
-            while x < w {
-                guard filled(x, y) else {
-                    x += 1
-                    continue
-                }
-                let left = x
-                while filled(x, y) { x += 1 }
-                vertex(left, y, z)
-                vertex(left, y + 1, z)
-                vertex(x, y + 1, z)
-                vertex(x, y, z)
-                vertex(left, y, -z)
-                vertex(x, y, -z)
-                vertex(x, y + 1, -z)
-                vertex(left, y + 1, -z)
-                wall(left, y, left, y + 1)
-                wall(x, y + 1, x, y)
-                for offset in [-1, 1] {
-                    var i = left
-                    while i < x {
-                        if filled(i, y + offset) {
-                            i += 1
-                            continue
-                        }
-                        let start = i
-                        while i < x && !filled(i, y + offset) { i += 1 }
-                        if offset < 0 {
-                            wall(i, y, start, y)
-                        } else {
-                            wall(start, y + 1, i, y + 1)
-                        }
-                    }
+            for x in 0..<w where filled(x, y) {
+                let a = y * stride + x
+                let b = a + stride
+                let c = b + 1
+                let d = a + 1
+                used[a] = true
+                used[b] = true
+                used[c] = true
+                used[d] = true
+                faces.append(contentsOf: [
+                    2 * a, 2 * b, 2 * c, 2 * d, 2 * a + 1, 2 * d + 1, 2 * c + 1,
+                    2 * b + 1,
+                ])
+                if !filled(x - 1, y) { wall(a, b) }
+                if !filled(x, y + 1) { wall(b, c) }
+                if !filled(x + 1, y) { wall(c, d) }
+                if !filled(x, y - 1) { wall(d, a) }
+            }
+        }
+        guard !faces.isEmpty else { throw Failure.empty }
+        let active = used.indices.filter { used[$0] }
+        let interior = active.filter { links[$0].isEmpty }
+        var pressure = [Float](repeating: 0, count: count)
+        if inflate {
+            // Relax a Poisson surface with the silhouette pinned to zero.
+            // Square-root height gives a rounded profile near the rim.
+            for _ in 0..<100 {
+                try Task.checkCancellation()
+                for i in interior {
+                    let horizontal = pressure[i - 1] + pressure[i + 1]
+                    let vertical = pressure[i - stride] + pressure[i + stride]
+                    let target = (horizontal + vertical + 1) * 0.25
+                    pressure[i] += 1.85 * (target - pressure[i])
                 }
             }
         }
-        guard !points.isEmpty else { throw Failure.empty }
+        let peak = pressure.max() ?? 0
+        let unit = 0.2 / Float(max(w, h))
+        func location(_ i: Int) -> SIMD2<Float> {
+            SIMD2(Float(i % stride), Float(i / stride))
+        }
+        var positions = [SIMD3<Float>]()
+        var uv = [String]()
+        var mapping = [Int](repeating: 0, count: count)
+        for i in active {
+            var p = location(i)
+            // Smooth staircase corners, leaving ambiguous diagonal contacts fixed.
+            if links[i].count == 2 {
+                let midpoint =
+                    (location(links[i][0]) + location(links[i][1])) / 2
+                p += (midpoint - p) * 0.5
+            }
+            let px = (p.x - Float(w) / 2) * unit
+            let py = (Float(h) / 2 - p.y) * unit
+            let profile =
+                peak > 0 ? 0.08 + 0.92 * sqrt(max(0, pressure[i]) / peak) : 1
+            let z = depth * profile / 2
+            mapping[i] = positions.count
+            positions.append([px, py, z])
+            positions.append([px, py, -z])
+            let coord = "(\(p.x / Float(w)),\(1 - p.y / Float(h)))"
+            uv.append(coord)
+            uv.append(coord)
+        }
+        let indices = faces.map { mapping[$0 / 2] + $0 % 2 }
+        func tuple(_ v: SIMD3<Float>) -> String { "(\(v.x),\(v.y),\(v.z))" }
+        let points = positions.map(tuple)
+        var shading = ""
+        if inflate {
+            var normals = [SIMD3<Float>](
+                repeating: .zero,
+                count: positions.count
+            )
+            for i in Swift.stride(from: 0, to: indices.count, by: 4) {
+                let a = positions[indices[i + 2]] - positions[indices[i]]
+                let b = positions[indices[i + 3]] - positions[indices[i + 1]]
+                let normal = simd_cross(a, b)
+                for j in i..<(i + 4) { normals[indices[j]] += normal }
+            }
+            let values = normals.map {
+                tuple(
+                    simd_length_squared($0) > 0
+                        ? simd_normalize($0) : [0, 0, 1]
+                )
+            }
+            shading =
+                "normal3f[] normals = [\(values.joined(separator: ","))] (interpolation = \"vertex\")"
+        }
+        try Task.checkCancellation()
         let scene = """
             #usda 1.0
             (
@@ -97,8 +149,9 @@ nonisolated enum DrawingUSDZ {
                     prepend apiSchemas = ["MaterialBindingAPI"]
                 ) {
                     point3f[] points = [\(points.joined(separator: ","))]
-                    int[] faceVertexCounts = [\(Array(repeating: "4", count: points.count / 4).joined(separator: ","))]
-                    int[] faceVertexIndices = [\(points.indices.map(String.init).joined(separator: ","))]
+                    \(shading)
+                    int[] faceVertexCounts = [\(Array(repeating: "4", count: indices.count / 4).joined(separator: ","))]
+                    int[] faceVertexIndices = [\(indices.map(String.init).joined(separator: ","))]
                     texCoord2f[] primvars:st = [\(uv.joined(separator: ","))] (
                         interpolation = "vertex"
                     )

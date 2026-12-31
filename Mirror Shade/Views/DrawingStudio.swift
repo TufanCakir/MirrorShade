@@ -5,6 +5,7 @@ import SwiftUI
 struct DrawingStudio: View {
     let model: EditorViewModel
     @Environment(\.dismiss) private var dismiss
+    @State private var inflate = false
     @State private var depth: Float = 12
     @State private var entity: Entity?
     @State private var image: CGImage?
@@ -17,6 +18,13 @@ struct DrawingStudio: View {
     var body: some View {
         NavigationStack {
             VStack {
+                Picker("3D Shape", selection: $inflate) {
+                    Text("Extrude").tag(false)
+                    Text("Inflate").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .disabled(exporting)
                 if let entity {
                     RealityView { content in
                         content.camera = .virtual
@@ -36,6 +44,7 @@ struct DrawingStudio: View {
                             simd_quatf(angle: pitch, axis: [1, 0, 0])
                             * simd_quatf(angle: yaw, axis: [0, 1, 0])
                     }
+                    .id(entity.id)
                     .gesture(
                         DragGesture().updating($drag) { value, state, _ in
                             state = value.translation
@@ -79,14 +88,16 @@ struct DrawingStudio: View {
             ) {
                 if let shareURL { ActivityView(items: [shareURL]) }
             }
-            .task { await prepare() }
+            .task(id: inflate) { await prepare() }
         }
     }
 
     private func prepare() async {
-        guard entity == nil else { return }
+        entity = nil
+        failure = nil
         image =
-            DrawingRenderer.image(
+            image
+            ?? DrawingRenderer.image(
                 strokes: model.strokes,
                 side: model.side,
                 canvasWidth: model.canvasWidth,
@@ -95,7 +106,7 @@ struct DrawingStudio: View {
                 visibleLayers: model.visibleLayers
             ).cgImage
         do {
-            let url = try await makeFile()
+            let url = try await makeFile(millimeters: 12)
             defer {
                 try? FileManager.default.removeItem(
                     at: url.deletingLastPathComponent()
@@ -106,21 +117,30 @@ struct DrawingStudio: View {
             drawing.position -= bounds.center
             let root = Entity()
             root.addChild(drawing)
+            try Task.checkCancellation()
             entity = root
         } catch DrawingUSDZ.Failure.empty {
+            guard !Task.isCancelled else { return }
             failure =
                 "Draw a visible shape on this side first. Very thin lines may need a thicker brush."
         } catch {
+            guard !Task.isCancelled else { return }
             failure = "Could not load the 3D preview."
         }
     }
 
-    private func makeFile() async throws -> URL {
+    private func makeFile(millimeters: Float) async throws -> URL {
         guard let image else { throw DrawingUSDZ.Failure.rendering }
         let name = String(model.safeProjectName.prefix(50))
-        let meters = depth / 1000
+        let meters = millimeters / 1000
+        let inflated = inflate
         let work = Task.detached(priority: .userInitiated) {
-            try DrawingUSDZ.make(image, depth: meters, name: name)
+            try DrawingUSDZ.make(
+                image,
+                depth: meters,
+                name: name,
+                inflate: inflated
+            )
         }
         return try await withTaskCancellationHandler {
             try await work.value
@@ -134,7 +154,7 @@ struct DrawingStudio: View {
         failure = nil
         defer { exporting = false }
         do {
-            shareURL = try await makeFile()
+            shareURL = try await makeFile(millimeters: depth)
         } catch {
             failure = "Could not export the 3D model."
         }
