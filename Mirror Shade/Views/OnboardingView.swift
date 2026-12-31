@@ -30,7 +30,7 @@ struct OnboardingView: View {
                     MirrorShadeTheme.highlight
                 )
                 Spacer()
-                Button(action: finish) { Text("Skip", tableName: "Onboarding") }
+                Button(action: finish) { Text("Skip") }
                     .frame(minHeight: 44).opacity(page == 3 ? 0 : 1).disabled(
                         page == 3
                     )
@@ -43,10 +43,10 @@ struct OnboardingView: View {
                                 IntroArt(page: i, active: page == i)
                                     .frame(width: 240, height: 170)
                                     .accessibilityHidden(true)
-                                Text(pages[i].0, tableName: "Onboarding").font(
+                                Text(pages[i].0).font(
                                     .largeTitle.bold()
                                 ).accessibilityAddTraits(.isHeader)
-                                Text(pages[i].1, tableName: "Onboarding")
+                                Text(pages[i].1)
                                     .foregroundStyle(.secondary).frame(
                                         maxWidth: 410
                                     )
@@ -83,13 +83,13 @@ struct OnboardingView: View {
                 Group {
                     if page == 3 {
                         Label {
-                            Text("Start drawing", tableName: "Onboarding")
+                            Text("Start drawing")
                         } icon: {
                             Image(systemName: "pencil")
                         }
                     } else {
                         Label {
-                            Text("Continue", tableName: "Onboarding")
+                            Text("Continue")
                         } icon: {
                             Image(systemName: "arrow.right")
                         }

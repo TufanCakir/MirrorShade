@@ -17,6 +17,7 @@ struct Mirror_ShadeApp: App {
             Group {
                 if hasCompletedOnboarding {
                     ContentView()
+                        .environment(\.locale, Locale(identifier: appLanguage))
                         .transition(.opacity)
                 } else {
                     OnboardingView {
@@ -27,7 +28,6 @@ struct Mirror_ShadeApp: App {
                     .transition(.opacity)
                 }
             }
-            .environment(\.locale, Locale(identifier: appLanguage))
             .tint(MirrorShadeTheme.highlight)
             .preferredColorScheme(.dark)
         }
