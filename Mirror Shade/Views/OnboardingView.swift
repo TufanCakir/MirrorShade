@@ -21,7 +21,13 @@ struct OnboardingView: View {
             "Ready for your game",
             "Align your character to the ground, then export a PNG, an animated GIF or a sprite sheet with a JSON atlas."
         ),
+        (
+            "Give your drawing depth",
+            "Turn your drawing into a 3D model, add a skeleton, animate your character and export it for your next game."
+        ),
     ]
+
+    private var isLastPage: Bool { page == pages.count - 1 }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -31,8 +37,8 @@ struct OnboardingView: View {
                 )
                 Spacer()
                 Button(action: finish) { Text("Skip") }
-                    .frame(minHeight: 44).opacity(page == 3 ? 0 : 1).disabled(
-                        page == 3
+                    .frame(minHeight: 44).opacity(isLastPage ? 0 : 1).disabled(
+                        isLastPage
                     )
             }
             TabView(selection: $page) {
@@ -74,14 +80,14 @@ struct OnboardingView: View {
                 }
             }.accessibilityHidden(true)
             Button {
-                if page == 3 {
+                if isLastPage {
                     finish()
                 } else {
                     withAnimation(reduced ? nil : .smooth) { page += 1 }
                 }
             } label: {
                 Group {
-                    if page == 3 {
+                    if isLastPage {
                         Label {
                             Text("Start drawing")
                         } icon: {
@@ -146,7 +152,7 @@ private struct IntroArt: View {
                         ).frame(width: 24, height: 12)
                     }
                 }.offset(y: 62)
-            default:
+            case 3:
                 ForEach(0..<6, id: \.self) { i in
                     sprite(48).rotationEffect(.degrees(Double(i % 3 - 1) * 10))
                         .offset(
@@ -158,6 +164,18 @@ private struct IntroArt: View {
                     width: 186,
                     height: 2
                 ).offset(y: 64)
+            default:
+                ZStack {
+                    ForEach(0..<8, id: \.self) { i in
+                        sprite(98)
+                            .brightness(i == 7 ? 0 : -0.32)
+                            .offset(x: CGFloat(i - 4) * 3 * t)
+                    }
+                }
+                .rotation3DEffect(
+                    .degrees(32 * Double(t)),
+                    axis: (x: 0, y: 1, z: 0)
+                )
             }
         }
         .task(id: active && !reduced) {

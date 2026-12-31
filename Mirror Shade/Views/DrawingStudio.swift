@@ -26,7 +26,123 @@ extension DrawingUSDZ.Stroke.Brush {
     }
 }
 
+private struct PlacementDock: View {
+    @Binding var placement: StudioPlacement
+    let ground: () -> Void
+    let done: () -> Void
+    @State private var rotating = false
+    @FocusState private var focused: Int?
+
+    private func component(_ axis: Int) -> Binding<Float> {
+        Binding {
+            rotating ? placement.degrees[axis] : placement.centimeters[axis]
+        } set: { value in
+            guard value.isFinite else { return }
+            if rotating {
+                placement.degrees[axis] = value.truncatingRemainder(
+                    dividingBy: 360
+                )
+            } else {
+                placement.centimeters[axis] = min(100, max(-100, value))
+            }
+        }
+    }
+
+    var body: some View {
+        EditorDock {
+            HStack {
+                Picker("Transform model", selection: $rotating) {
+                    Text("Position (cm)").tag(false)
+                    Text("Rotation (°)").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: rotating) { focused = nil }
+                Button("Done", action: done)
+                    .frame(minHeight: 44)
+            }
+            HStack {
+                ForEach(0..<3, id: \.self) { axis in
+                    let name = ["X", "Y", "Z"][axis]
+                    let value = component(axis)
+                    VStack(spacing: 0) {
+                        HStack(spacing: 4) {
+                            Text(verbatim: name).font(.caption.bold())
+                            TextField(
+                                name,
+                                value: value,
+                                format: .number.precision(
+                                    .fractionLength(0...2)
+                                )
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            .keyboardType(.numbersAndPunctuation)
+                            .focused($focused, equals: axis)
+                            .submitLabel(.done)
+                            .monospacedDigit()
+                        }
+                        Stepper(
+                            value: value,
+                            in: rotating ? -360...360 : -100...100,
+                            step: rotating ? 5 : 0.5
+                        ) { Text(verbatim: name) }
+                        .labelsHidden()
+                        .frame(minHeight: 44)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .id(rotating)
+            HStack {
+                Button("Place on ground", systemImage: "arrow.down.to.line") {
+                    focused = nil
+                    ground()
+                }
+                Spacer()
+                Text("Preview only").font(.caption).foregroundStyle(.secondary)
+                Button("Reset transform", systemImage: "arrow.counterclockwise")
+                {
+                    focused = nil
+                    placement = StudioPlacement()
+                }
+                .labelStyle(.iconOnly)
+                .frame(width: 44, height: 44)
+            }
+        }
+    }
+}
+
+struct StudioPlacement {
+    static let ground: Float = -0.105
+    var centimeters = SIMD3<Float>.zero
+    var degrees = SIMD3<Float>.zero
+
+    var rotation: simd_quatf {
+        let radians = degrees * (Float.pi / 180)
+        return simd_quatf(angle: radians.z, axis: [0, 0, 1])
+            * simd_quatf(angle: radians.y, axis: [0, 1, 0])
+            * simd_quatf(angle: radians.x, axis: [1, 0, 0])
+    }
+
+    mutating func placeOnGround(
+        vertices: [SIMD3<Float>],
+        meshToModel: simd_float4x4,
+        depth: Float
+    ) {
+        // Project the mesh onto the vertical axis without including the camera orbit.
+        let up = rotation.inverse.act(SIMD3<Float>(0, 1, 0))
+        let row =
+            meshToModel.transpose
+            * SIMD4<Float>(up.x, up.y, up.z * depth / 12, 0)
+        var lowest = Float.infinity
+        for vertex in vertices {
+            lowest = min(lowest, simd_dot(row, SIMD4(vertex, 1)))
+        }
+        if lowest.isFinite { centimeters.y = (Self.ground - lowest) * 100 }
+    }
+}
+
 struct StudioSession {
+    var placement = StudioPlacement()
     var settings = DrawingUSDZ.Settings()
     var clip = StudioRig()
     var rigged = false
@@ -80,6 +196,7 @@ struct DrawingStudio: View {
     @State private var camera = PerspectiveCamera()
     @State private var neutral = false
     @State private var showGrid = true
+    @State private var transforming = false
     @State private var grid = makeGrid()
     @State private var triangleCount = 0
     @State private var brush: DrawingUSDZ.Stroke.Brush?
@@ -105,7 +222,14 @@ struct DrawingStudio: View {
                 Color.clear
             }
             Group {
-                if session.timeline {
+                if transforming {
+                    PlacementDock(
+                        placement: $session.placement,
+                        ground: placeOnGround
+                    ) {
+                        transforming = false
+                    }
+                } else if session.timeline {
                     StudioTimeline(
                         clip: $session.clip,
                         frame: $session.frame,
@@ -259,6 +383,18 @@ struct DrawingStudio: View {
         session.zoom = 1
     }
 
+    private func placeOnGround() {
+        guard let entity, let surface,
+            let mesh = entity.findEntity(named: "Drawing")
+        else { return }
+        showGrid = true
+        session.placement.placeOnGround(
+            vertices: surface.vertices,
+            meshToModel: mesh.transformMatrix(relativeTo: entity),
+            depth: session.depth
+        )
+    }
+
     private var viewportControls: some View {
         HStack(spacing: 0) {
             Menu {
@@ -273,6 +409,22 @@ struct DrawingStudio: View {
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel("Camera views")
+            Button {
+                playing = false
+                transforming.toggle()
+                if transforming { showGrid = true }
+            } label: {
+                Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(
+                transforming
+                    ? MirrorShadeTheme.highlight : MirrorShadeTheme.text
+            )
+            .accessibilityLabel("Transform model")
+            .accessibilityAddTraits(transforming ? .isSelected : [])
+            .disabled(updating)
             Button {
                 showGrid.toggle()
             } label: {
@@ -509,8 +661,8 @@ struct DrawingStudio: View {
 
     private var gestureSurface: some View {
         StudioGestures(
-            paint: paintHandler,
-            manipulate: session.timeline && visible
+            paint: transforming ? nil : paintHandler,
+            manipulate: !transforming && session.timeline && visible
                 && (editing || posing),
             pick: { point in
                 picked = overlay?.nearest(point)
@@ -585,7 +737,9 @@ struct DrawingStudio: View {
                     camera.camera.fieldOfViewInDegrees =
                         2 * atan(tan(Float.pi / 6) / session.zoom) * 180
                         / Float.pi
-                    entity.position = [session.pan.x, session.pan.y, 0]
+                    previewRoot.position = [session.pan.x, session.pan.y, 0]
+                    entity.position = session.placement.centimeters / 100
+                    entity.orientation = session.placement.rotation
                     grid.isEnabled = showGrid
                     entity.scale.z = session.depth / 12
                     if session.rigged,
@@ -622,13 +776,14 @@ struct DrawingStudio: View {
                     }
                     let yaw = Float(session.angle.width)
                     let pitch = Float(session.angle.height)
-                    entity.orientation =
+                    previewRoot.orientation =
                         simd_quatf(angle: pitch, axis: [1, 0, 0])
                         * simd_quatf(angle: yaw, axis: [0, 1, 0])
-                    grid.orientation = entity.orientation
-                    grid.position =
-                        entity.position
-                        + entity.orientation.act([0, -0.105, 0])
+                    grid.orientation = previewRoot.orientation
+                    grid.position = previewRoot.convert(
+                        position: [0, StudioPlacement.ground, 0],
+                        to: nil
+                    )
                 }
                 .onChange(of: playing) { if playing { neutral = false } }
                 .onChange(of: session.frame) {
