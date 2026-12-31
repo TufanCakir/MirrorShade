@@ -3,6 +3,7 @@ import SwiftUI
 struct EditorHeader: View {
 
     let model: EditorViewModel
+    @State private var showStudio = false
 
     private var hasSaved: Bool {
         model.lastSavedAt != nil
@@ -129,6 +130,11 @@ struct EditorHeader: View {
 
     private var exportMenu: some View {
         Menu {
+            if #available(iOS 18.0, *) {
+                Button("Convert to 3D", systemImage: "cube") {
+                    showStudio = true
+                }
+            }
             imageExports
             animationExports
             Button("SpriteKit atlas (ZIP)", systemImage: "square.stack.3d.up") {
@@ -152,6 +158,9 @@ struct EditorHeader: View {
         }
         .accessibilityLabel("Export")
         .help("Export")
+        .sheet(isPresented: $showStudio) {
+            if #available(iOS 18.0, *) { DrawingStudio(model: model) }
+        }
     }
 
     @ViewBuilder
