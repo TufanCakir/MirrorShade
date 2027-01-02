@@ -213,6 +213,7 @@ struct AnimationTimeline: View {
     private func thumbnail(_ frame: AnimationFrame, index: Int) -> some View {
         let strokes = model.fillPreview[index] ?? frame.strokes
         let side = model.side
+        let sides = model.layerSides
         let visible = model.visibleLayers
         let selected =
             selecting ? selection.contains(frame.id) : index == selectedIndex
@@ -229,7 +230,9 @@ struct AnimationTimeline: View {
         } label: {
             Canvas { context, size in
                 for stroke in strokes
-                where stroke.side == side && visible.contains(stroke.layer) {
+                where stroke.appears(on: side, using: sides)
+                    && visible.contains(stroke.layer)
+                {
                     CanvasRenderer.render(stroke, in: context, size: size)
                 }
             }

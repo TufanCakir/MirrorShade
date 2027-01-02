@@ -7,7 +7,8 @@ extension EditorViewModel {
 
     func applyReference(
         _ mode: ReferenceImportMode,
-        preserveOpacity: Bool
+        preserveOpacity: Bool,
+        copyToEmptySide: Bool = true
     ) {
         guard referenceImage != nil,
             !isPlaying,
@@ -66,6 +67,12 @@ extension EditorViewModel {
                 targetLayer: targetLayer
             )
 
+            if copyToEmptySide, canCopyToOtherSide(targetLayer, in: updated) {
+                var copy = imageStroke
+                copy.id = UUID()
+                copy.side = side.other
+                updated.append(copy)
+            }
             updated.append(imageStroke)
             changes[index] = updated
         }
@@ -91,6 +98,36 @@ extension EditorViewModel {
         showReference = false
 
         scheduleAutosave()
+    }
+
+    // Empty strokes reserve custom layers without drawing any pixels.
+    func canCopyToOtherSide(_ kind: LayerKind, in source: [Stroke]) -> Bool {
+        guard (layerSides[kind] ?? .original) == .original else { return false }
+        return !source.contains {
+            $0.layer == kind && $0.side == side.other
+                && ($0.fillPNG != nil || !$0.points.isEmpty)
+        }
+    }
+
+    func copyLayerToOtherSide(_ kind: LayerKind) {
+        guard !isPlaying, !isDrawing, !fillBusy, !locked.contains(kind),
+            canCopyToOtherSide(kind, in: strokes)
+        else { return }
+        let copies = strokes.compactMap { stroke -> Stroke? in
+            guard stroke.layer == kind, stroke.side == side,
+                stroke.fillPNG != nil || !stroke.points.isEmpty
+            else { return nil }
+            var copy = stroke
+            copy.id = UUID()
+            copy.side = side.other
+            return copy
+        }
+        guard !copies.isEmpty else { return }
+        cancelFill()
+        endMovement()
+        pushHistory()
+        strokes.append(contentsOf: copies)
+        visibleLayers.insert(kind)
     }
 
     // MARK: - Raster Stroke

@@ -10,6 +10,7 @@ struct ReferenceSheet: View {
     @State private var showTransform = false
     @State private var showRemoveAlert = false
     @State private var preserveOpacity = false
+    @State private var copyToEmptySide = true
 
     @Binding var photoItem: PhotosPickerItem?
 
@@ -25,7 +26,7 @@ struct ReferenceSheet: View {
     let onPhoto: (PhotosPickerItem?) async -> Void
     let onRemove: () -> Void
     let onEditOnCanvas: () -> Void
-    let onApply: (ReferenceImportMode, Bool) -> Void
+    let onApply: (ReferenceImportMode, Bool, Bool) -> Void
 
     var body: some View {
         NavigationStack {
@@ -225,11 +226,16 @@ struct ReferenceSheet: View {
                 systemImage: "circle.lefthalf.filled",
                 isOn: $preserveOpacity
             )
+            Toggle(
+                "Copy to empty opposite layer",
+                systemImage: "square.on.square",
+                isOn: $copyToEmptySide
+            )
 
             Menu {
                 ForEach(ReferenceImportMode.allCases) { mode in
                     Button {
-                        onApply(mode, preserveOpacity)
+                        onApply(mode, preserveOpacity, copyToEmptySide)
                     } label: {
                         Label(
                             mode.title,

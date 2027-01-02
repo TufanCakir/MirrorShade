@@ -226,6 +226,15 @@ struct LayerStrip: View {
 
     @ViewBuilder private func actions(_ kind: LayerKind) -> some View {
         let locked = model.locked.contains(kind)
+        if model.canCopyToOtherSide(kind, in: model.strokes) {
+            Button("Copy layer to other side", systemImage: "square.on.square")
+            {
+                model.copyLayerToOtherSide(kind)
+            }
+            .disabled(
+                locked || model.isPlaying || model.isDrawing || model.fillBusy
+            )
+        }
         Button(
             locked ? "Unlock layer" : "Lock layer",
             systemImage: locked ? "lock.open" : "lock.fill"
