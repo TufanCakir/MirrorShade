@@ -1121,12 +1121,15 @@ struct DrawingStudio: View {
         defer { if !Task.isCancelled { updating = false } }
         failure = nil
         if image == nil,
-            model.strokes.contains(where: { $0.side == model.side.other })
+            model.strokes.contains(where: {
+                $0.appears(on: model.side.other, using: model.layerSides)
+            })
         {
             reverseImage =
                 DrawingRenderer.image(
                     strokes: model.strokes,
                     side: model.side.other,
+                    layerSides: model.layerSides,
                     canvasWidth: model.canvasWidth,
                     canvasHeight: model.canvasHeight,
                     whiteBackground: false,
@@ -1138,6 +1141,7 @@ struct DrawingStudio: View {
             ?? DrawingRenderer.image(
                 strokes: model.strokes,
                 side: model.side,
+                layerSides: model.layerSides,
                 canvasWidth: model.canvasWidth,
                 canvasHeight: model.canvasHeight,
                 whiteBackground: false,

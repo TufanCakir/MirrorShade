@@ -211,6 +211,10 @@ struct EditorHeader<StudioActions: View>: View {
         }
 
         Section("Front and back") {
+            Button("3D texture atlas (PNG)", systemImage: "rectangle.split.2x1")
+            {
+                model.exportTextureAtlas()
+            }
             Button("Both as PNG", systemImage: "photo.on.rectangle") {
                 model.exportImage(
                     format: .png,

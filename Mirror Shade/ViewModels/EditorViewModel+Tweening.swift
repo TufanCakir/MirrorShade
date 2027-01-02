@@ -54,7 +54,9 @@ extension EditorViewModel {
             visibleLayers.contains(layer)
         else { return nil }
         let previous = frames[currentFrameIndex - 1].strokes
-        func active(_ s: Stroke) -> Bool { s.side == side && s.layer == layer }
+        func active(_ s: Stroke) -> Bool {
+            s.appears(on: side, using: layerSides) && s.layer == layer
+        }
         let start = previous.filter(active)
         let finish = strokes.filter(active)
         guard finish.count == 1, let end = finish.first, let target = end.warp,
@@ -76,6 +78,7 @@ extension EditorViewModel {
             initial = source
         }
         let engine = FillEngine(
+            layerSides: layerSides,
             width: canvasWidth,
             height: canvasHeight,
             side: side,

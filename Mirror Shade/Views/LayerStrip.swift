@@ -30,7 +30,11 @@ extension LayerKind {
 
 extension EditorViewModel {
     var editorLayers: [LayerKind] {
-        let used = Set(strokes.filter { $0.side == side }.map(\.layer))
+        let used = Set(
+            strokes.filter { $0.appears(on: side, using: layerSides) }.map(
+                \.layer
+            )
+        )
         return LayerKind.allCases.filter {
             LayerKind.standard.contains($0) || used.contains($0)
         }
@@ -75,13 +79,21 @@ extension EditorViewModel {
         let stack = editorLayers
         guard let index = stack.firstIndex(of: layer), index > 0,
             !locked.contains(layer), visibleLayers.contains(layer),
-            strokes.contains(where: { $0.side == side && $0.layer == layer })
+            strokes.contains(where: {
+                $0.appears(on: side, using: layerSides) && $0.layer == layer
+            })
         else { return nil }
-        let used = Set(strokes.filter { $0.side == side }.map(\.layer))
+        let used = Set(
+            strokes.filter { $0.appears(on: side, using: layerSides) }.map(
+                \.layer
+            )
+        )
         let target =
             stack[..<index].last(where: { used.contains($0) })
             ?? stack[index - 1]
-        guard !locked.contains(target), visibleLayers.contains(target) else {
+        guard layerSides[target] == layerSides[layer], !locked.contains(target),
+            visibleLayers.contains(target)
+        else {
             return nil
         }
         return target
@@ -91,8 +103,12 @@ extension EditorViewModel {
         guard let target = mergeTarget else { return }
         cancelFill()
         pushHistory()
-        let upper = strokes.filter { $0.side == side && $0.layer == layer }
-        var result = strokes.filter { $0.side != side || $0.layer != layer }
+        let upper = strokes.filter {
+            $0.appears(on: side, using: layerSides) && $0.layer == layer
+        }
+        var result = strokes.filter {
+            !$0.appears(on: side, using: layerSides) || $0.layer != layer
+        }
         for var stroke in upper {
             stroke.layer = target
             result.append(stroke)
@@ -111,7 +127,9 @@ struct LayerStrip: View {
         let locked = model.locked.contains(active)
         let visible = model.visibleLayers.contains(active)
         let used = Set(
-            model.strokes.filter { $0.side == model.side }.map(\.layer)
+            model.strokes.filter {
+                $0.appears(on: model.side, using: model.layerSides)
+            }.map(\.layer)
         )
         let layers = model.editorLayers.filter {
             $0 == active || used.contains($0)
@@ -233,7 +251,8 @@ private struct LayerThumbnail: View {
     let kind: LayerKind
     var body: some View {
         let strokes = model.strokes.filter {
-            $0.side == model.side && $0.layer == kind
+            $0.appears(on: model.side, using: model.layerSides)
+                && $0.layer == kind
         }
         Canvas { context, size in
             for stroke in strokes where stroke.opacity > 0 {

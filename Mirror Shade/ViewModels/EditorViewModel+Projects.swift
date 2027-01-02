@@ -54,6 +54,7 @@ extension EditorViewModel {
             tags: tags,
             selectedTagID: selectedTagID,
             referenceTransform: referenceTransform,
+            layerSides: layerSides,
             lockedLayers: locked,
             activeSide: side,
             referenceVisible: referenceVisible,
@@ -173,6 +174,7 @@ extension EditorViewModel {
         restoringProject = true
         defer { restoringProject = false }
         isPlaying = false
+        layerSides = document.layerSides ?? [:]
         locked = document.lockedLayers ?? []
         selectedFrames = []
         fillTag = nil
@@ -228,6 +230,7 @@ extension EditorViewModel {
         cancelFill()
         isPlaying = false
         currentProjectID = nil
+        layerSides = [:]
         locked = []
         selectedFrames = []
         fillTag = nil

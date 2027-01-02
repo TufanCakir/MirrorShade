@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CanvasScene {
+    let sides: LayerSides
     let side: CanvasSide
     let visibleLayers: Set<LayerKind>
     let movingLayers: Set<LayerKind>
@@ -8,11 +9,13 @@ struct CanvasScene {
     let strokes: [Stroke]
     let layerIndices: [LayerKind: [Int]]
 
-    static func index(_ strokes: [Stroke], side: CanvasSide) -> [LayerKind:
+    static func index(_ strokes: [Stroke], side: CanvasSide, sides: LayerSides)
+        -> [LayerKind:
         [Int]]
     {
         var result = [LayerKind: [Int]]()
-        for (index, stroke) in strokes.enumerated() where stroke.side == side {
+        for (index, stroke) in strokes.enumerated()
+        where stroke.appears(on: side, using: sides) {
             result[stroke.layer, default: []].append(index)
         }
         return result
@@ -29,7 +32,8 @@ struct CanvasScene {
 
     func draw(in context: GraphicsContext, size: CGSize) {
         if showBack {
-            for stroke in strokes where stroke.side == side.other {
+            for stroke in strokes where !stroke.appears(on: side, using: sides)
+            {
                 CanvasRenderer.render(
                     stroke,
                     in: context,
@@ -38,7 +42,7 @@ struct CanvasScene {
                 )
             }
         }
-        for stroke in previous where stroke.side == side {
+        for stroke in previous where stroke.appears(on: side, using: sides) {
             CanvasRenderer.render(
                 stroke,
                 in: context,

@@ -16,6 +16,7 @@ nonisolated struct ProjectDocument: Codable {
     var tags: [AnimationTag]?
     var selectedTagID: UUID?
     var referenceTransform: ReferenceTransform?
+    var layerSides: LayerSides?
     var lockedLayers: Set<LayerKind>?
     var activeSide: CanvasSide?
     var referenceVisible: Bool?

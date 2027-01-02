@@ -86,6 +86,7 @@ extension EditorViewModel {
         options.scale = max(1, (fill.scale * factor).rounded())
         options.spacing *= factor
         var engine = FillEngine(
+            layerSides: layerSides,
             width: max(1, Int(canvas.width * factor)),
             height: max(1, Int(canvas.height * factor)),
             side: side,

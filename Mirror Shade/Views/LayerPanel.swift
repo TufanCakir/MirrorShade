@@ -27,7 +27,9 @@ struct LayerPanel: View {
         let side = model.side
 
         return model.strokes.reduce(into: [:]) { counts, stroke in
-            guard stroke.side == side else { return }
+            guard stroke.appears(on: side, using: model.layerSides) else {
+                return
+            }
             counts[stroke.layer, default: 0] += 1
         }
     }
@@ -80,6 +82,18 @@ struct LayerPanel: View {
             .pickerStyle(.segmented)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets())
+
+            Button("Share body layers on both sides") {
+                for kind in LayerKind.parts + [.base, .shade, .highlight] {
+                    guard model.layerSides[kind] == nil else { continue }
+                    switch kind {
+                    case .leftEye, .rightEye, .mouth:
+                        model.layerSides[kind] = .front
+                    default:
+                        model.layerSides[kind] = .both
+                    }
+                }
+            }
         }
     }
 
@@ -155,6 +169,29 @@ struct LayerPanel: View {
                 selected ? .isSelected : []
             )
 
+            Menu {
+                Picker(
+                    "Layer visibility",
+                    selection: Binding(
+                        get: { model.layerSides[layer] ?? .original },
+                        set: { value in
+                            model.layerSides[layer] =
+                                value == .original ? nil : value
+                        }
+                    )
+                ) {
+                    Text("As drawn").tag(LayerSide.original)
+                    Text("Both sides").tag(LayerSide.both)
+                    Text("Front only").tag(LayerSide.front)
+                    Text("Back only").tag(LayerSide.back)
+                }
+            } label: {
+                Image(systemName: sideSymbol(for: layer))
+                    .frame(width: 36, height: 44)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Layer visibility")
+
             iconButton(
                 locked ? "lock.fill" : "lock.open",
                 title: locked ? "Unlock layer" : "Lock layer",
@@ -184,6 +221,15 @@ struct LayerPanel: View {
                 ? MirrorShadeTheme.accent.opacity(0.18)
                 : MirrorShadeTheme.panel
         )
+    }
+
+    private func sideSymbol(for layer: LayerKind) -> String {
+        switch model.layerSides[layer] ?? .original {
+        case .original: "square.on.square"
+        case .both: "square.on.square.fill"
+        case .front: "1.square.fill"
+        case .back: "2.square.fill"
+        }
     }
 
     // MARK: - Layer Icon

@@ -19,7 +19,8 @@ extension EditorViewModel {
         let layers = movableLayers
         guard
             strokes.contains(where: {
-                $0.side == side && layers.contains($0.layer)
+                $0.appears(on: side, using: layerSides)
+                    && layers.contains($0.layer)
             })
         else {
             fillError = "No artwork on visible unlocked layers."
@@ -31,7 +32,9 @@ extension EditorViewModel {
         )
         pushHistory()
         for i in strokes.indices
-        where strokes[i].side == side && layers.contains(strokes[i].layer) {
+        where strokes[i].appears(on: side, using: layerSides)
+            && layers.contains(strokes[i].layer)
+        {
             strokes[i].translate(by: delta)
         }
     }
@@ -82,6 +85,7 @@ extension EditorViewModel {
         let input = strokes
         let frame = currentFrameIndex
         let engine = FillEngine(
+            layerSides: layerSides,
             width: canvasWidth,
             height: canvasHeight,
             side: side,

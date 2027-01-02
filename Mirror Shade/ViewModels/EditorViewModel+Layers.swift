@@ -22,7 +22,9 @@ extension EditorViewModel {
         pushHistory()
         cancelFill()
         for i in strokes.indices
-        where strokes[i].side == side && !locked.contains(strokes[i].layer) {
+        where strokes[i].appears(on: side, using: layerSides)
+            && !locked.contains(strokes[i].layer)
+        {
             if strokes[i].fillPNG != nil {
                 if let shift = strokes[i].rasterOffset {
                     strokes[i].rasterOffset = CGSize(
@@ -91,7 +93,7 @@ extension EditorViewModel {
         cancelFill()
         pushHistory()
         strokes.removeAll {
-            $0.side == side && $0.layer == layer
+            $0.appears(on: side, using: layerSides) && $0.layer == layer
         }
     }
 }

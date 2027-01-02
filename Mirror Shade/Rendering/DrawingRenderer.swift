@@ -4,6 +4,7 @@ nonisolated enum DrawingRenderer {
     static func image(
         strokes: [Stroke],
         side: CanvasSide,
+        layerSides: LayerSides = [:],
         canvasWidth: Int,
         canvasHeight: Int,
         whiteBackground: Bool,
@@ -50,7 +51,9 @@ nonisolated enum DrawingRenderer {
             }
             for kind in LayerKind.allCases where visibleLayers.contains(kind) {
                 for stroke in strokes
-                where stroke.side == side && stroke.layer == kind {
+                where stroke.appears(on: side, using: layerSides)
+                    && stroke.layer == kind
+                {
                     draw(stroke, in: cg, size: size)
                 }
             }

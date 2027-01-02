@@ -110,12 +110,36 @@ nonisolated enum DrawingUSDZ {
         var strokes: [Stroke] = []
     }
 
+    static func automaticReverse(of image: CGImage) throws -> CGImage {
+        let w = image.width
+        let h = image.height
+        guard
+            let context = CGContext(
+                data: nil,
+                width: w,
+                height: h,
+                bitsPerComponent: 8,
+                bytesPerRow: 4 * w,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ),
+            let data = context.data
+        else { throw Failure.rendering }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let alpha = data.assumingMemoryBound(to: UInt8.self)
+        return try withExtendedLifetime(context) {
+            try reverseBase(pixels: alpha, width: w, height: h, bleed: 0)
+        }
+    }
+
     // Sample one dominant color per horizontal span. Ignore the outline and
     // central facial details, and keep disconnected limbs independent.
     private static func reverseBase(
         pixels: UnsafePointer<UInt8>,
         width: Int,
-        height: Int
+        height: Int,
+        bleed: Int = 1
     ) throws -> CGImage {
         guard
             let bitmap = CGContext(
@@ -166,7 +190,7 @@ nonisolated enum DrawingUSDZ {
                     }
                 }
                 // Bleed one pixel past the silhouette for filtered edge samples.
-                for column in max(0, start - 1)..<min(width, x + 1) {
+                for column in max(0, start - bleed)..<min(width, x + bleed) {
                     let i = (row + column) * 4
                     output[i] = UInt8(color >> 16)
                     output[i + 1] = UInt8(truncatingIfNeeded: color >> 8)

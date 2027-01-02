@@ -46,7 +46,9 @@ nonisolated extension FillEngine {
         start: CGPoint,
         end: CGPoint
     ) throws -> [Stroke] {
-        let active = strokes.filter { $0.side == side && $0.layer == layer }
+        let active = strokes.filter {
+            $0.appears(on: side, using: layerSides) && $0.layer == layer
+        }
         var state: WarpState
         var source: [UInt8]
         if active.count == 1, var base = active.first, let saved = base.warp,
@@ -84,7 +86,9 @@ nonisolated extension FillEngine {
         if active.count == 1 && active.first?.fillPNG == result.fillPNG {
             return strokes
         }
-        return strokes.filter { $0.side != side || $0.layer != layer } + [
+        return strokes.filter {
+            !$0.appears(on: side, using: layerSides) || $0.layer != layer
+        } + [
             result
         ]
     }

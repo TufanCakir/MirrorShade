@@ -192,3 +192,26 @@ nonisolated struct ReferenceTransform: Codable, Equatable {
     var scale: Double = 1
     var rotation: Double = 0  // Grad
 }
+
+nonisolated enum LayerSide: String, Codable {
+    case original, both, front, back
+
+    func includes(_ side: CanvasSide, original: CanvasSide) -> Bool {
+        switch self {
+        case .original: original == side
+        case .both: true
+        case .front: side == .front
+        case .back: side == .back
+        }
+    }
+}
+
+typealias LayerSides = [LayerKind: LayerSide]
+
+extension Stroke {
+    nonisolated func appears(on target: CanvasSide, using sides: LayerSides)
+        -> Bool
+    {
+        (sides[layer] ?? .original).includes(target, original: side)
+    }
+}

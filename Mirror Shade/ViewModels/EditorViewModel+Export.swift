@@ -18,6 +18,7 @@ extension EditorViewModel {
         DrawingRenderer.image(
             strokes: frameStrokes,
             side: exportSide,
+            layerSides: layerSides,
             canvasWidth: canvasWidth,
             canvasHeight: canvasHeight,
             whiteBackground: whiteBackground || forceWhiteBackground,
@@ -73,6 +74,52 @@ extension EditorViewModel {
             return
         }
         shareRequest = ShareRequest(urls: urls)
+    }
+
+    func textureAtlas() -> UIImage? {
+        func face(_ face: CanvasSide, layers: Set<LayerKind>) -> UIImage {
+            DrawingRenderer.image(
+                strokes: strokes,
+                side: face,
+                layerSides: layerSides,
+                canvasWidth: canvasWidth,
+                canvasHeight: canvasHeight,
+                whiteBackground: false,
+                visibleLayers: layers
+            )
+        }
+        let front = face(.front, layers: visibleLayers)
+        let back: UIImage
+        if layerSides.isEmpty
+            && !strokes.contains(where: {
+                $0.side == .back && visibleLayers.contains($0.layer)
+                    && (!$0.points.isEmpty || $0.fillPNG != nil)
+            })
+        {
+            let body = visibleLayers.subtracting([.leftEye, .rightEye, .mouth])
+            guard let image = face(.front, layers: body).cgImage,
+                let reverse = try? DrawingUSDZ.automaticReverse(of: image)
+            else { return nil }
+            back = UIImage(cgImage: reverse)
+        } else {
+            back = face(.back, layers: visibleLayers)
+        }
+        return ImageExporter.spriteSheet(images: [front, back], columns: 2)
+    }
+
+    func exportTextureAtlas() {
+        let url = textureAtlas().flatMap {
+            ImageExporter.write(
+                image: $0,
+                format: .png,
+                name:
+                    "\(safeProjectName)-atlas-\(canvasWidth * 2)x\(canvasHeight)"
+            )
+        }
+        presentShare(
+            url.map { [$0] } ?? [],
+            failureMessage: "Could not export the texture atlas."
+        )
     }
 
     func exportImage(format: ExportFormat, sides: [CanvasSide]) {

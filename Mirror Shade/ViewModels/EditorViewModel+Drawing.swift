@@ -54,7 +54,9 @@ extension EditorViewModel {
             return
         }
 
-        guard !locked.contains(layer), visibleLayers.contains(layer) else {
+        guard (layerSides[layer] ?? .original).includes(side, original: side),
+            !locked.contains(layer), visibleLayers.contains(layer)
+        else {
             if touch.phase == .began {
                 fillError = "Unlock and show the active layer first."
             }
@@ -199,7 +201,9 @@ extension EditorViewModel {
             CGPoint(x: (p.x - point.x) * width, y: (p.y - point.y) * height)
         }
         let hit = strokes.lastIndex { stroke in
-            guard stroke.side == side, stroke.layer == layer else {
+            guard stroke.appears(on: side, using: layerSides),
+                stroke.layer == layer
+            else {
                 return false
             }
             if stroke.brush.isGameTool {
@@ -282,6 +286,7 @@ extension EditorViewModel {
             && frames.indices.contains(currentFrameIndex - 1)
         let drawing = !isPlaying && brush != .eraser && !currentPoints.isEmpty
         return CanvasScene(
+            sides: layerSides,
             side: side,
             visibleLayers: visibleLayers,
             movingLayers: handMode && moveCharacter && !isPlaying
@@ -291,7 +296,9 @@ extension EditorViewModel {
                 height: characterDelta.height / CGFloat(canvasHeight)
             ),
             strokes: active,
-            layerIndices: alternate.map { CanvasScene.index($0, side: side) }
+            layerIndices: alternate.map {
+                CanvasScene.index($0, side: side, sides: layerSides)
+            }
                 ?? currentLayerIndices(),
             previous: showPrevious ? frames[currentFrameIndex - 1].strokes : [],
             showBack: !isPlaying && onionSkin,

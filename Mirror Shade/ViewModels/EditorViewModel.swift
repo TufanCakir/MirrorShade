@@ -57,7 +57,7 @@ final class EditorViewModel {
         if let cachedLayers, cachedLayers.side == side {
             return cachedLayers.indices
         }
-        let indices = CanvasScene.index(strokes, side: side)
+        let indices = CanvasScene.index(strokes, side: side, sides: layerSides)
         cachedLayers = (side, indices)
         return indices
     }
@@ -143,6 +143,14 @@ final class EditorViewModel {
     var referenceDragBase: (transform: ReferenceTransform, start: CGPoint)?
     var gestureBaseReferenceScale: Double?
     var gestureBaseReferenceRotation: Double?
+
+    var layerSides: LayerSides = [:] {
+        didSet {
+            cachedLayers = nil
+            cancelFill()
+            scheduleAutosave()
+        }
+    }
 
     var side: CanvasSide = .front {
         didSet {

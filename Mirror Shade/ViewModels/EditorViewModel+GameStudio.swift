@@ -7,6 +7,7 @@ extension EditorViewModel {
         let scale =
             preview ? min(1, 420 / Double(max(canvasWidth, canvasHeight))) : 1
         let engine = FillEngine(
+            layerSides: layerSides,
             width: max(1, Int(Double(canvasWidth) * scale)),
             height: max(1, Int(Double(canvasHeight) * scale)),
             side: side,

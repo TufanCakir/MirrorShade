@@ -1,6 +1,7 @@
 import UIKit
 
 nonisolated struct FillEngine {
+    var layerSides: LayerSides = [:]
     let width: Int
     let height: Int
     let side: CanvasSide
@@ -47,7 +48,8 @@ nonisolated struct FillEngine {
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         guard
             strokes.contains(where: {
-                $0.side == side && layers.contains($0.layer)
+                $0.appears(on: side, using: layerSides)
+                    && layers.contains($0.layer)
             })
         else { return bytes }
         try bytes.withUnsafeMutableBytes { raw in
@@ -59,7 +61,9 @@ nonisolated struct FillEngine {
             defer { UIGraphicsPopContext() }
             for kind in LayerKind.allCases where layers.contains(kind) {
                 for stroke in strokes
-                where stroke.side == side && stroke.layer == kind {
+                where stroke.appears(on: side, using: layerSides)
+                    && stroke.layer == kind
+                {
                     try Task.checkCancellation()
                     DrawingRenderer.draw(stroke, in: context, size: bounds.size)
                 }
@@ -224,7 +228,9 @@ nonisolated struct FillEngine {
         )
         if mode == .reshape {
             guard let start = points.first, let end = points.last, start != end,
-                strokes.contains(where: { $0.side == side && $0.layer == layer }
+                strokes.contains(where: {
+                    $0.appears(on: side, using: layerSides) && $0.layer == layer
+                }
                 )
             else { return strokes }
             return try warped(strokes, stroke: stroke, start: start, end: end)
@@ -246,7 +252,8 @@ nonisolated struct FillEngine {
                 settings.visible && mode != .replace ? visible : [layer]
             if !flatten && mode.samples
                 && !strokes.contains(where: {
-                    $0.side == side && layers.contains($0.layer)
+                    $0.appears(on: side, using: layerSides)
+                        && layers.contains($0.layer)
                 })
             {
                 fullCanvas =
@@ -264,7 +271,8 @@ nonisolated struct FillEngine {
                 {
                     let seed = index(points.first ?? .zero)
                     let active = strokes.filter {
-                        $0.side == side && $0.layer == layer
+                        $0.appears(on: side, using: layerSides)
+                            && $0.layer == layer
                     }
                     let transparent = input[seed * 4 + 3] == 0
                     // Underpaint only beneath layers rendered above this fill.
@@ -327,7 +335,7 @@ nonisolated struct FillEngine {
             var result = strokes
             var previous: CGImage?
             let onLayer: (Stroke) -> Bool = {
-                $0.side == side && $0.layer == layer
+                $0.appears(on: side, using: layerSides) && $0.layer == layer
             }
             let candidate =
                 underInk
@@ -376,7 +384,9 @@ nonisolated struct FillEngine {
         }
         let retained =
             flatten
-            ? strokes.filter { $0.side != side || $0.layer != layer } : strokes
+            ? strokes.filter {
+                !$0.appears(on: side, using: layerSides) || $0.layer != layer
+            } : strokes
         return retained + [stroke]
     }
 }
